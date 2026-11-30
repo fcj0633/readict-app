@@ -183,7 +183,7 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 
 后端新增 `POST /api/v1/translations`（Session、CSRF、UUID Idempotency-Key），通过Java调用百炼 `qwen-mt-flash`；前端不持密钥。默认 `READICT_TRANSLATION_ENABLED=false`、`READICT_TRANSLATION_PERSIST_RESULTS=false`，缺配置只使翻译不可用。已有 `DASHSCOPE_API_KEY`、`BAILIAN_BASE_URL` 只在后端读取，不打印、不放VITE变量。基础地址要求官方HTTPS百炼兼容路径 `/compatible-mode/v1`。
 
-**数据库：V11仅已在readict_test验证，开发库保持V10。** dev配置默认Flyway目标为10，避免普通启动带入V11；不要为启用翻译擅自修改目标。开发库迁移及持久化权限需另行确认，批准后才显式设置 `READICT_DEV_FLYWAY_TARGET`。保持翻译关闭时不访问V11表，原有业务仍可运行。
+**数据库：M07首次验收时V11仅在readict_test验证；2026-11-30用户另行授权后，本机readict_dev已迁移到V11并启用即时翻译，见[开发环境应用记录](../readict-design/validation/implementation/m07/2026-11-30-dev/README.md)。** 仓库dev配置的默认Flyway目标仍为10，其他环境迁移仍需各自授权。本机忽略目录的环境加载脚本在dev时设置 `READICT_DEV_FLYWAY_TARGET=11`、`READICT_TRANSLATION_ENABLED=true`、`READICT_TRANSLATION_PERSIST_RESULTS=false`，加载test时关闭翻译和持久化。保持翻译关闭时不访问V11表，原有业务仍可运行。
 
 独立测试服务沿用 `. .\.local\Load-LocalEnvironment.ps1 test`，采用独立端口、私有存储末级目录 `readict_test`，先核验连接库；真实外呼必须显式设置 `READICT_TRANSLATION_ENABLED=true`。持久缓存及首次收藏译文快照仅在有权处理/保存时启用；本轮批准仅限测试库自编语料，验证后清理。默认即时模式只保留用户隔离的5分钟有界内存结果及不含正文的24小时回执。同key查询结果不会自动重发；UNKNOWN/EXPIRED需用户明确确认新请求，取消不能保证云端未计费。
 
