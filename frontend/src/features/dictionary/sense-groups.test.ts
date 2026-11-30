@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SenseGroups } from './SenseGroups';
 import type { LookupRegion } from './model';
 import { candidateGroups, decodeSenseGroups, displayPos, groupSenses } from './sense-groups';
 
@@ -37,9 +40,34 @@ test('decodes backend groups and keeps nullable rawPos', () => {
   assert.throws(() => decodeSenseGroups([{ zh: 'missing' }]));
 });
 
-test('POS display abbreviates known labels without losing transitivity or inventing unknown meanings', () => {
+test('POS display simplifies grammatical suffixes while preserving transitivity', () => {
   assert.equal(displayPos('adverb', 'ADV'), 'adv.');
   assert.equal(displayPos('verb', 'V-T'), 'vt.'); assert.equal(displayPos('verb', 'V-I'), 'vi.');
-  assert.equal(displayPos('noun', 'N-COUNT'), 'n. [C]'); assert.equal(displayPos('noun', null), 'n.');
-  assert.equal(displayPos('verb', 'CUSTOM-POS'), 'CUSTOM-POS');
+  for (const code of ['N-COUNT', 'N-UNCOUNT', 'N-VAR', 'N-SING', 'N-PLURAL', 'N-PROPER']) assert.equal(displayPos('noun', code), 'n.');
+  for (const code of ['PRON-SING', 'PRON-INDEF', 'PRON-PLURAL']) assert.equal(displayPos('pronoun', code), 'pron.');
+  for (const code of ['V-RECIP', 'V-LINK', 'V-ERG']) assert.equal(displayPos('verb', code), 'v.');
+  assert.equal(displayPos('verb', 'V-T/V-I'), 'vt./vi.');
+  assert.equal(displayPos('noun', null), 'n.');
+});
+
+test('unknown provider labels fall back only to a recognized canonical POS', () => {
+  assert.equal(displayPos('verb', 'CUSTOM-POS'), 'v.');
+  assert.equal(displayPos('unknown', 'CUSTOM-POS'), '');
+  assert.equal(displayPos('unknown', null), '');
+  assert.equal(displayPos('NOT-A-POS', ''), '');
+});
+
+test('adjacent simplified POS stays accessible and missing POS does not inherit or replace definitions', () => {
+  const groups = ['PRON-SING', 'PRON-INDEF', null, 'PRON-SING'].map((rawPos, index) => ({
+    senseId: `s${index}`, pos: rawPos ? 'pronoun' : 'unknown', rawPos, zh: `原义${index}（说明）`,
+  }));
+  const html = renderToStaticMarkup(createElement(SenseGroups, { groups, numbered: true }));
+  assert.equal((html.match(/dictionary-sense-continuation/g) ?? []).length, 1);
+  assert.match(html, /dictionary-sr-only">pron\.<\/span>/);
+  assert.match(html, /class="dictionary-pos"><\/span>/);
+  for (const group of groups) assert.ok(html.includes(group.zh));
+  assert.ok(!html.includes('—') && !html.includes('PRON-'));
+  const continued = renderToStaticMarkup(createElement(SenseGroups, { groups: groups.slice(0, 1), previousPos: 'pron.', numbered: true, startIndex: 3 }));
+  assert.match(continued, /dictionary-sense-continuation/);
+  assert.match(continued, /aria-hidden="true">4\./);
 });

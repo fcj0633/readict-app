@@ -93,20 +93,26 @@ export function decodeSenseGroups(value: unknown): SenseGroup[] {
   });
 }
 
-/** Presentation only: preserve raw distinctions; unfamiliar provider labels remain verbatim. */
+/** Presentation only: show concise parts of speech, never provider codes or grammar qualifiers. */
 export function displayPos(pos: string, rawPos: string | null): string {
   const raw = rawPos?.trim();
   const known: Record<string, string> = {
-    N: 'n.', NOUN: 'n.', 'N-COUNT': 'n. [C]', 'N-UNCOUNT': 'n. [U]', 'N-VAR': 'n. [C/U]',
-    'N-SING': 'n. [sing.]', 'N-PLURAL': 'n. [pl.]', 'N-PROPER': 'n. [proper]',
+    N: 'n.', NOUN: 'n.',
     V: 'v.', VERB: 'v.', VT: 'vt.', 'V-T': 'vt.', VI: 'vi.', 'V-I': 'vi.',
-    'V-T/V-I': 'vt./vi.', 'V-I/V-T': 'vi./vt.', 'V-LINK': 'link v.', 'V-ERG': 'erg. v.',
+    'V-T/V-I': 'vt./vi.', 'V-I/V-T': 'vi./vt.',
     ADJ: 'adj.', ADJECTIVE: 'adj.', ADV: 'adv.', ADVERB: 'adv.', PREP: 'prep.', PREPOSITION: 'prep.',
     PRON: 'pron.', PRONOUN: 'pron.', CONJ: 'conj.', CONJUNCTION: 'conj.', DET: 'det.', DETERMINER: 'det.',
     AUX: 'aux.', AUXILIARY: 'aux.', MODAL: 'modal v.', INTERJ: 'interj.', INTERJECTION: 'interj.',
     EXCLAM: 'interj.', NUM: 'num.', NUMBER: 'num.', NUMERAL: 'num.', ARTICLE: 'art.',
     PHRASE: 'phr.', 'PHRASAL VERB': 'phr. v.', 'PHRASAL-VB': 'phr. v.', ABBR: 'abbr.',
   };
-  if (raw) return known[raw.toUpperCase().replace(/\.$/, '')] ?? raw;
-  return known[pos.toUpperCase()] ?? (pos === 'unknown' ? '—' : pos);
+  const normalize = (value: string) => value.trim().toUpperCase().replace(/\.$/, '');
+  if (raw) {
+    const code = normalize(raw);
+    if (known[code]) return known[code];
+    // COL suffixes describe grammar (e.g. PRON-SING, N-VAR, V-RECIP).
+    const family = /^(N|NOUN|V|VERB|ADJ|ADV|PRON|PREP|CONJ|DET|AUX|INTERJ)-[A-Z][A-Z-]*$/.exec(code)?.[1];
+    if (family) return known[family]!;
+  }
+  return known[normalize(pos)] ?? '';
 }

@@ -510,8 +510,8 @@
 .dictionary-audio-button { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--accent); font: inherit; font-size: 15px; cursor: pointer; }
 .dictionary-audio-button:hover, .dictionary-audio-button.active { background: var(--selection); }
 .dictionary-card .dictionary-senses { padding: 0 24px; }
-.dictionary-sense { display: flex; gap: 14px; padding: 7px 0; }
-.dictionary-pos { flex: 0 0 56px; padding-top: 3px; font-size: 14px; font-style: italic; color: var(--muted); }
+.dictionary-sense { display: flex; gap: 8px; padding: 7px 0; }
+.dictionary-pos { flex: 0 0 44px; padding-top: 3px; font-size: 14px; font-style: italic; color: var(--muted); white-space: nowrap; }
 .dictionary-sense p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .dictionary-card .dictionary-sense p { display: flex; gap: 8px; font-size: 18px; line-height: 1.6; }
 .dictionary-sense-number { flex: none; font-variant-numeric: tabular-nums; }
@@ -545,8 +545,8 @@
   .dictionary-more { padding-inline: 16px; }
   .dictionary-more .dictionary-senses { padding-inline: 0; }
   .dictionary-card .dictionary-sense p { font-size: 17px; }
-  .dictionary-pos { flex-basis: 48px; font-size: 14px; }
-  .dictionary-sense { gap: 10px; }
+  .dictionary-pos { flex-basis: 44px; font-size: 14px; }
+  .dictionary-sense { gap: 8px; }
 }
 
 @media (max-height: 820px) {

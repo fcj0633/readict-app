@@ -20,7 +20,7 @@
 .favorite-word-heading strong { font-family: Georgia, 'Times New Roman', serif; font-size: 22px; font-weight: 500; line-height: 1.15; overflow-wrap: anywhere; }
 .favorite-word-heading em { color: var(--muted); font-family: Georgia, 'Times New Roman', serif; font-size: 13px; font-style: normal; overflow-wrap: anywhere; }
 .favorite-word-row .dictionary-senses { padding: 0; margin-top: 5px; }
-.favorite-word-row .dictionary-sense { display: flex; gap: 9px; padding: 3px 0; border: 0; }
+.favorite-word-row .dictionary-sense { display: flex; gap: 8px; padding: 3px 0; border: 0; }
 .favorite-word-row .dictionary-sense > span { flex: none; min-width: 34px; padding-top: 2px; color: var(--muted); font-size: 10px; font-style: italic; letter-spacing: .02em; }
 .favorite-word-row .dictionary-sense p { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .favorite-snapshot-note { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
@@ -40,7 +40,7 @@
 .favorite-detail-head h2 { margin: 0; font-family: Georgia, 'Times New Roman', serif; font-size: 30px; font-weight: 500; }
 .favorite-detail-head span { display: inline-block; margin-top: 3px; color: var(--muted); font-family: Georgia, 'Times New Roman', serif; font-size: 13px; }
 .favorite-detail-dialog .dictionary-senses { padding: 0; }
-.favorite-detail-dialog .dictionary-sense { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.favorite-detail-dialog .dictionary-sense { display: flex; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line-soft); }
 .favorite-detail-dialog .dictionary-sense > span { flex: none; min-width: 38px; color: var(--muted); font-size: 10px; font-style: italic; }
 .favorite-detail-dialog .dictionary-sense p { margin: 0; font-size: 14px; line-height: 1.55; }
 .favorite-example-heading { margin: 22px 0 8px; font-size: 14px; font-weight: 600; }
