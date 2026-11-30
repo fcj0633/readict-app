@@ -57,17 +57,22 @@ test('unknown provider labels fall back only to a recognized canonical POS', () 
   assert.equal(displayPos('NOT-A-POS', ''), '');
 });
 
-test('adjacent simplified POS stays accessible and missing POS does not inherit or replace definitions', () => {
+test('visual groups preserve order and every definition displays its own known POS', () => {
   const groups = ['PRON-SING', 'PRON-INDEF', null, 'PRON-SING'].map((rawPos, index) => ({
     senseId: `s${index}`, pos: rawPos ? 'pronoun' : 'unknown', rawPos, zh: `原义${index}（说明）`,
   }));
-  const html = renderToStaticMarkup(createElement(SenseGroups, { groups, numbered: true }));
-  assert.equal((html.match(/dictionary-sense-continuation/g) ?? []).length, 1);
-  assert.match(html, /dictionary-sr-only">pron\.<\/span>/);
+  const html = renderToStaticMarkup(createElement(SenseGroups, { groups }));
+  assert.equal((html.match(/class="dictionary-pos-group"/g) ?? []).length, 3);
+  assert.equal((html.match(/class="dictionary-sense-group"/g) ?? []).length, 4);
+  assert.equal((html.match(/class="dictionary-pos">pron\./g) ?? []).length, 3);
+  assert.equal((html.match(/class="dictionary-sense dictionary-definition"/g) ?? []).length, 4);
   assert.match(html, /class="dictionary-pos"><\/span>/);
   for (const group of groups) assert.ok(html.includes(group.zh));
   assert.ok(!html.includes('—') && !html.includes('PRON-'));
-  const continued = renderToStaticMarkup(createElement(SenseGroups, { groups: groups.slice(0, 1), previousPos: 'pron.', numbered: true, startIndex: 3 }));
-  assert.match(continued, /dictionary-sense-continuation/);
-  assert.match(continued, /aria-hidden="true">4\./);
+  assert.ok(!html.includes('dictionary-sense-number'));
+  assert.ok(html.indexOf(groups[0]!.zh) < html.indexOf(groups[1]!.zh));
+  assert.ok(html.indexOf(groups[1]!.zh) < html.indexOf(groups[2]!.zh));
+  assert.ok(html.indexOf(groups[2]!.zh) < html.indexOf(groups[3]!.zh));
+  const originalNumber = renderToStaticMarkup(createElement(SenseGroups, { groups: [{ ...groups[0]!, zh: '1. 原始词典文字' }] }));
+  assert.ok(originalNumber.includes('1. 原始词典文字'));
 });

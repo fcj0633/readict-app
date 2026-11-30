@@ -198,3 +198,5 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 仅调整前端呈现与卡片布局，不修改后端、数据库、正文索引或请求控制。前端lint、84项测试、build通过；本机真实书籍查词、音频、收藏及两次主动翻译预览见 [UX-U04实施与视觉评审记录](../readict-design/validation/implementation/ux-u04/2026-11-30/README.md)。当前状态为**待用户视觉评审**。
 
 根据后续反馈，已统一简洁词性缩写、去除语法附加信息和未知横杠，将查词词性列收紧至44px/8px；收藏列表与详情同步简化。86项前端测试、lint及build通过，本次无翻译调用；见[词性与间距修正记录](../readict-design/validation/implementation/ux-u04/2026-11-30-pos-fix/README.md)。
+
+当前最终排版按后续预览确认改为每条释义显示词性、取消额外编号、32px/8px Grid及连续词性组间距，展开按钮位于全部可见释义底部，收藏详情同步。按用户要求移除翻译外发说明，仍仅点击按钮发送翻译请求；86项测试、lint、build通过，见[释义排版最终记录](../readict-design/validation/implementation/ux-u04/2026-11-30-final/README.md)。

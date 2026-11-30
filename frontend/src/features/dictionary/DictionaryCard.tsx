@@ -5,7 +5,7 @@ import { ChevronDown, Loader2, Volume2, X } from 'lucide-react';
 import { placeCard } from '../reader/preview/position';
 import type { TextSelection } from '../reader/engine/selection';
 import type { LookupRegion, LookupViewState } from './model';
-import { activeLemma, candidateGroups, displayPos, groupSenses } from './sense-groups';
+import { activeLemma, candidateGroups, groupSenses } from './sense-groups';
 import { SenseGroups } from './SenseGroups';
 import { FavoriteButton } from '../favorites/FavoriteButton';
 import '../favorites/favorites.css';
@@ -143,14 +143,13 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
           </button>)}
         </div>}
 
-        <SenseGroups groups={visibleGroups} numbered />
+        <SenseGroups groups={expanded ? groups : visibleGroups} />
         {moreGroups.length > 0 && <div className="dictionary-more">
           <button type="button" className="dictionary-more-button" aria-expanded={expanded}
             onClick={() => setExpanded(value => !value)}>
             {expanded ? '收起更多释义' : `更多释义（${moreGroups.length}）`}
             <ChevronDown size={14} className={expanded ? 'dictionary-rotate' : ''} aria-hidden="true" />
           </button>
-          {expanded && <SenseGroups groups={moreGroups} numbered startIndex={3} previousPos={visibleGroups.length ? displayPos(visibleGroups.at(-1)!.pos, visibleGroups.at(-1)!.rawPos) : undefined} />}
         </div>}
 
 

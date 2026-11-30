@@ -1,17 +1,22 @@
 import { displayPos, type SenseGroup } from './sense-groups';
 
-export function SenseGroups({ groups, empty = '暂无释义', numbered = false, startIndex = 0, previousPos }: {
-  groups: SenseGroup[]; empty?: string; numbered?: boolean; startIndex?: number; previousPos?: string;
+export function SenseGroups({ groups, empty = '暂无释义' }: {
+  groups: SenseGroup[]; empty?: string;
 }) {
   if (!groups.length) return <p className="dictionary-sense-empty">{empty}</p>;
+  const sections: { pos: string; senses: SenseGroup[] }[] = [];
+  for (const group of groups) {
+    const pos = displayPos(group.pos, group.rawPos);
+    const previous = sections.at(-1);
+    if (previous?.pos === pos) previous.senses.push(group);
+    else sections.push({ pos, senses: [group] });
+  }
   return <div className="dictionary-senses">
-    {groups.map((group, index) => {
-      const pos = displayPos(group.pos, group.rawPos);
-      const previous = index ? displayPos(groups[index - 1]!.pos, groups[index - 1]!.rawPos) : previousPos;
-      return <div className={`dictionary-sense${previous === pos ? ' dictionary-sense-continuation' : ''}`} key={group.senseId}>
-        <span className="dictionary-pos">{previous === pos ? <span className="dictionary-sr-only">{pos}</span> : pos}</span>
-        <p>{numbered && <span className="dictionary-sense-number" aria-hidden="true">{startIndex + index + 1}.</span>}<span className="dictionary-definition">{group.zh}</span></p>
-      </div>;
-    })}
+    {sections.map(section => <div className="dictionary-pos-group" key={section.senses[0]!.senseId}>
+      {section.senses.map(group => <div className="dictionary-sense-group" key={group.senseId}>
+        <span className="dictionary-pos">{section.pos}</span>
+        <p className="dictionary-sense dictionary-definition">{group.zh}</p>
+      </div>)}
+    </div>)}
   </div>;
 }
