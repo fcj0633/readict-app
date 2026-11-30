@@ -35,5 +35,12 @@ test('keeps a narrow viewport card inside the page', () => {
   assert.ok(placement.left >= 16);
   assert.ok(placement.left <= 420);
   assert.equal(placement.top, 72);
-  assert.equal(placement.maxHeight, 450);
+  assert.equal(placement.maxHeight, 480);
+});
+
+test('wide dictionary cards reserve space near the bottom without changing their anchor after content loads', () => {
+  const placement = placeCard(anchor(1000, 850), { width: 520, height: 200 }, viewport, 14, 16, 72, 600);
+  assert.equal(placement.placement, 'left'); assert.equal(placement.left, 466);
+  assert.equal(placement.top, 284); assert.equal(placement.maxHeight, 600);
+  assert.ok(placement.top + placement.maxHeight <= viewport.height - 16);
 });

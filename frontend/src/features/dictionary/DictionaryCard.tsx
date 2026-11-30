@@ -5,7 +5,7 @@ import { ChevronDown, Loader2, Volume2, X } from 'lucide-react';
 import { placeCard } from '../reader/preview/position';
 import type { TextSelection } from '../reader/engine/selection';
 import type { LookupRegion, LookupViewState } from './model';
-import { activeLemma, candidateGroups, groupSenses } from './sense-groups';
+import { activeLemma, candidateGroups, displayPos, groupSenses } from './sense-groups';
 import { SenseGroups } from './SenseGroups';
 import { FavoriteButton } from '../favorites/FavoriteButton';
 import '../favorites/favorites.css';
@@ -31,11 +31,11 @@ function contextText(selection: TextSelection) {
   return { before, word, after };
 }
 
-function accentLabel(accent: string, word: string): string {
+function accentLabel(accent: string): string {
   const value = accent.toLowerCase();
-  if (value === 'en-gb' || value === 'uk' || value === 'gb') return `${word} 英音`;
-  if (value === 'en-us' || value === 'us') return `${word} 美音`;
-  return `${word} 发音`;
+  if (value === 'en-gb' || value === 'uk' || value === 'gb') return '英';
+  if (value === 'en-us' || value === 'us') return '美';
+  return '发音';
 }
 
 function sameWord(a: string, b: string): boolean {
@@ -61,7 +61,7 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
     if (!card) return;
     const rect = card.getBoundingClientRect();
     const placement = placeCard(selection.rect, { width: rect.width, height: rect.height },
-      { width: window.innerWidth, height: window.innerHeight });
+      { width: window.innerWidth, height: window.innerHeight }, 14, 16, 72, 600);
     setStyle({ left: placement.left, top: placement.top, maxHeight: placement.maxHeight, visibility: 'visible' });
   }, [selection]);
 
@@ -83,26 +83,42 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
 
   return <section ref={cardRef} className="dictionary-preview dictionary-card" style={style}
     role="dialog" aria-label={region ? `查询 ${lemma}` : '查词'} data-testid="dictionary-card">
-    <div className="dictionary-preview-head">
-      <div>
-        <span className="dictionary-preview-badge">COL 词典</span>
-        <div className="dictionary-word-row">
-          <h2>{lemma}</h2>
-          {phonetic && <span className="dictionary-inline-ipa">{phonetic}</span>}
-        </div>
-        {showSurface && <p className="dictionary-meta"><span>原文词形：{selection.source.surface}</span></p>}
+    <div className="dictionary-topline">
+      <span className="dictionary-preview-badge">COL 词典</span>
+      <div className="dictionary-top-actions">
+        {(data?.status === 'FOUND' || data?.status === 'AMBIGUOUS') && data.lookupId && primarySenseId
+          ? <FavoriteButton key={`${data.lookupId}:${primarySenseId}`} compact lookupId={data.lookupId} senseId={primarySenseId}
+              source={data.source} lemma={lemma} translationId={selection.contextKind === 'sentence' ? translation.result?.translationId : null} bookId={bookId} />
+          : (state.phase === 'error' || data?.status === 'NOT_FOUND' || data?.status === 'UNSUPPORTED_QUERY')
+            ? <FavoriteButton key={`${selection.source.wordRangeCfi}:state-source`} compact bookId={bookId} source={selection.source} lemma={selection.source.surface} /> : null}
+        <button type="button" className="reader-icon-button" aria-label="关闭词典卡片" onClick={onClose}><X size={18} aria-hidden="true" /></button>
       </div>
-      <button type="button" className="reader-icon-button" aria-label="关闭词典卡片" onClick={onClose}>
-        <X size={16} aria-hidden="true" />
-      </button>
+    </div>
+    <div className="dictionary-word-info">
+      <h2>{lemma}</h2>
+      {showSurface && <p className="dictionary-meta">原文词形：{selection.source.surface}</p>}
+      <div className="dictionary-pronunciation-row">
+        {phonetic && <span className="dictionary-inline-ipa">{phonetic}</span>}
+        {(data?.status === 'FOUND' || data?.status === 'AMBIGUOUS') && region && <div className="dictionary-audio" aria-label="发音">
+          {data.audioError ? <span>音频暂不可用</span>
+            : audio?.status === 'notConfigured' ? <span>音频未配置</span>
+            : audio?.status === 'missing' || playable.length === 0 ? <span>暂无录音</span>
+            : playable.map(item => {
+              const active = playback.audioId === item.audioId && (playback.status === 'loading' || playback.status === 'playing');
+              return <button key={item.audioId} type="button" className={`dictionary-audio-button${active ? ' active' : ''}`}
+                onClick={() => onPlay(item.audioId)} title={`${audio?.word ?? lemma} ${accentLabel(item.accent)}音`} aria-label={`${audio?.word ?? lemma} ${accentLabel(item.accent)}音`}>
+                {active ? <Loader2 size={17} className="dictionary-spin" aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
+                {accentLabel(item.accent)}
+              </button>;
+            })}
+          {playback.status === 'error' && playback.audioId && <span role="alert">播放失败，请重试</span>}
+        </div>}
+      </div>
     </div>
 
     {state.phase === 'loading' && <div className="dictionary-loading" role="status">
       <Loader2 size={16} className="dictionary-spin" aria-hidden="true" />正在查询…
     </div>}
-
-    {(state.phase === 'error' || data?.status === 'NOT_FOUND' || data?.status === 'UNSUPPORTED_QUERY') &&
-      <FavoriteButton key={`${selection.source.wordRangeCfi}:state-source`} bookId={bookId} source={selection.source} lemma={selection.source.surface} />}
 
     {state.phase === 'error' && <div className="dictionary-error" role="alert">
       <p>{state.message ?? '查词暂时不可用。'}</p>
@@ -127,45 +143,21 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
           </button>)}
         </div>}
 
-        <SenseGroups groups={visibleGroups} />
+        <SenseGroups groups={visibleGroups} numbered />
         {moreGroups.length > 0 && <div className="dictionary-more">
           <button type="button" className="dictionary-more-button" aria-expanded={expanded}
             onClick={() => setExpanded(value => !value)}>
             {expanded ? '收起更多释义' : `更多释义（${moreGroups.length}）`}
             <ChevronDown size={14} className={expanded ? 'dictionary-rotate' : ''} aria-hidden="true" />
           </button>
-          {expanded && <SenseGroups groups={moreGroups} />}
+          {expanded && <SenseGroups groups={moreGroups} numbered startIndex={3} previousPos={visibleGroups.length ? displayPos(visibleGroups.at(-1)!.pos, visibleGroups.at(-1)!.rawPos) : undefined} />}
         </div>}
 
 
-        <div className="dictionary-audio" aria-label="发音">
-          {data.audioError ? <span>音频暂不可用</span>
-            : audio?.status === 'notConfigured' ? <span>音频未配置</span>
-            : audio?.status === 'missing' || playable.length === 0 ? <span>暂无录音</span>
-            : playable.map(item => {
-              const active = playback.audioId === item.audioId && (playback.status === 'loading' || playback.status === 'playing');
-              return <button key={item.audioId} type="button" className={`dictionary-audio-button${active ? ' active' : ''}`}
-                onClick={() => onPlay(item.audioId)} title={accentLabel(item.accent, audio?.word ?? lemma)}>
-                {active ? <Loader2 size={14} className="dictionary-spin" aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
-                {accentLabel(item.accent, audio?.word ?? lemma)}
-              </button>;
-            })}
-          {playback.status === 'error' && playback.audioId && <span>播放失败，请重试</span>}
-        </div>
-
-        <div className="dictionary-actions">
-          {data.lookupId && primarySenseId
-            ? <FavoriteButton key={`${data.lookupId}:${primarySenseId}`} lookupId={data.lookupId} senseId={primarySenseId}
-                source={data.source} lemma={lemma} translationId={selection.contextKind === 'sentence' ? translation.result?.translationId : null} bookId={bookId} />
-            : <span>词条未确认，暂不可收藏</span>}
-        </div>
       </>}
     </>}
-    <div className="dictionary-context">
-      <span className="dictionary-context-caption">原文语境</span>
-      <p lang="en">{context.before}<mark>{context.word}</mark>{context.after}</p>
-    </div>
-
-    <TranslationPanel translation={translation} label={selection.contextKind === 'fragment' ? '翻译原文片段' : '翻译原句'} />
+    <TranslationPanel translation={translation} caption="原文语境" label={selection.contextKind === 'fragment' ? '翻译原文片段' : '翻译原句'}>
+      <p className="translation-source" lang="en">{context.before}<mark>{context.word}</mark>{context.after}</p>
+    </TranslationPanel>
   </section>;
 }

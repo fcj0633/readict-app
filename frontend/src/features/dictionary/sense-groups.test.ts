@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { LookupRegion } from './model';
-import { candidateGroups, decodeSenseGroups, groupSenses } from './sense-groups';
+import { candidateGroups, decodeSenseGroups, displayPos, groupSenses } from './sense-groups';
 
 function region(entryId: string, sourceOrdinal: number, sectionOrder: number, senses: { id: string; zh: string; raw?: string }[]): LookupRegion {
   return {
@@ -35,4 +35,11 @@ test('decodes backend groups and keeps nullable rawPos', () => {
   assert.deepEqual(decodeSenseGroups([{ senseId: 's', pos: 'verb', rawPos: null, zh: '做' }]),
     [{ senseId: 's', pos: 'verb', rawPos: null, zh: '做' }]);
   assert.throws(() => decodeSenseGroups([{ zh: 'missing' }]));
+});
+
+test('POS display abbreviates known labels without losing transitivity or inventing unknown meanings', () => {
+  assert.equal(displayPos('adverb', 'ADV'), 'adv.');
+  assert.equal(displayPos('verb', 'V-T'), 'vt.'); assert.equal(displayPos('verb', 'V-I'), 'vi.');
+  assert.equal(displayPos('noun', 'N-COUNT'), 'n. [C]'); assert.equal(displayPos('noun', null), 'n.');
+  assert.equal(displayPos('verb', 'CUSTOM-POS'), 'CUSTOM-POS');
 });

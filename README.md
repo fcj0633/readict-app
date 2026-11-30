@@ -190,3 +190,9 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 验证：前端 `npm run lint`、`npm test`、`npm run build`；后端 `mvn test` 及 test环境 `mvn -Pmysql-it '-Dit.test=TranslationIT,FavoriteIT' verify`。普通测试不调用云API；`QwenLiveTest`仅在显式 `READICT_M07_LIVE_SMOKE=true` 时执行2次自编语料外呼，默认跳过，不要无预算重复执行。
 
 本轮真实调用5次，未重做模型选型；实现、数据库状态、截图与未验证项见 [M07实施报告](../readict-design/validation/implementation/m07/2026-11-30/README.md)。原句译文仅在首次收藏、完整句子及授权持久化条件下可随例句保存；不自动补写旧收藏，不新增句子收藏或已删除的定位字段。
+
+## UX-U04 查词与翻译卡片视觉优化
+
+正式前端卡片采用更大的字号、520px桌面宽度、紧凑英美发音与右上角收藏；保持原生释义顺序、默认三组及准确的更多数量。原文与主动翻译结果放在同一模块，独立选区卡片共享视觉规范；窄屏保留16px边距，展开与译文返回使用内部滚动并保持首次定位。
+
+仅调整前端呈现与卡片布局，不修改后端、数据库、正文索引或请求控制。前端lint、84项测试、build通过；本机真实书籍查词、音频、收藏及两次主动翻译预览见 [UX-U04实施与视觉评审记录](../readict-design/validation/implementation/ux-u04/2026-11-30/README.md)。当前状态为**待用户视觉评审**。

@@ -4,7 +4,7 @@ import type { SelectionSource } from '../reader/engine/selection';
 import { favoriteApi } from './api';
 import type { FavoriteState } from './model';
 
-export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, translationId }: { lookupId?: string; senseId?: string; source: SelectionSource; lemma: string; bookId?: string; translationId?: string | null }) {
+export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, translationId, compact = false }: { lookupId?: string; senseId?: string; source: SelectionSource; lemma: string; bookId?: string; translationId?: string | null; compact?: boolean }) {
   const [state, setState] = useState<FavoriteState | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -62,7 +62,7 @@ export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, trans
     : state.state === 'FAVORITED' ? '已收藏'
     : canSave ? '收藏' : '收藏不可用';
 
-  return <div className="favorite-button-area">
+  return <div className={`favorite-button-area${compact ? ' favorite-button-compact' : ''}`}>
     <button type="button" className="dictionary-action" disabled={!state || pending || (!canSave && state.state === 'NOT_FAVORITED')}
       aria-pressed={state?.state === 'FAVORITED'} aria-label={`${state?.state === 'FAVORITED' ? '取消收藏' : '收藏'} ${lemma}`}
       onClick={() => void mutate()}>

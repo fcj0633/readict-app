@@ -92,3 +92,21 @@ export function decodeSenseGroups(value: unknown): SenseGroup[] {
     };
   });
 }
+
+/** Presentation only: preserve raw distinctions; unfamiliar provider labels remain verbatim. */
+export function displayPos(pos: string, rawPos: string | null): string {
+  const raw = rawPos?.trim();
+  const known: Record<string, string> = {
+    N: 'n.', NOUN: 'n.', 'N-COUNT': 'n. [C]', 'N-UNCOUNT': 'n. [U]', 'N-VAR': 'n. [C/U]',
+    'N-SING': 'n. [sing.]', 'N-PLURAL': 'n. [pl.]', 'N-PROPER': 'n. [proper]',
+    V: 'v.', VERB: 'v.', VT: 'vt.', 'V-T': 'vt.', VI: 'vi.', 'V-I': 'vi.',
+    'V-T/V-I': 'vt./vi.', 'V-I/V-T': 'vi./vt.', 'V-LINK': 'link v.', 'V-ERG': 'erg. v.',
+    ADJ: 'adj.', ADJECTIVE: 'adj.', ADV: 'adv.', ADVERB: 'adv.', PREP: 'prep.', PREPOSITION: 'prep.',
+    PRON: 'pron.', PRONOUN: 'pron.', CONJ: 'conj.', CONJUNCTION: 'conj.', DET: 'det.', DETERMINER: 'det.',
+    AUX: 'aux.', AUXILIARY: 'aux.', MODAL: 'modal v.', INTERJ: 'interj.', INTERJECTION: 'interj.',
+    EXCLAM: 'interj.', NUM: 'num.', NUMBER: 'num.', NUMERAL: 'num.', ARTICLE: 'art.',
+    PHRASE: 'phr.', 'PHRASAL VERB': 'phr. v.', 'PHRASAL-VB': 'phr. v.', ABBR: 'abbr.',
+  };
+  if (raw) return known[raw.toUpperCase().replace(/\.$/, '')] ?? raw;
+  return known[pos.toUpperCase()] ?? (pos === 'unknown' ? '—' : pos);
+}

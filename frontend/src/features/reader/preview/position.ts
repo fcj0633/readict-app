@@ -18,10 +18,10 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
  * of one lookup; expansion only grows a bounded internal scroll area.
  */
 export function placeCard(anchor: AnchorRect, card: Size, viewport: Size, gap = 14, margin = 16,
-                          topMargin = 72): Placement {
+                          topMargin = 72, minimumRoom = 300): Placement {
   const room = Math.max(1, viewport.height - topMargin - margin);
-  const cap = Math.min(Math.floor(viewport.height * 0.75), room);
-  const reserve = Math.min(cap, Math.max(Math.min(card.height, cap), 300));
+  const cap = Math.min(Math.floor(viewport.height * 0.8), room);
+  const reserve = Math.min(cap, Math.max(Math.min(card.height, cap), minimumRoom));
   const rightSpace = viewport.width - margin - (anchor.right + gap);
   const leftSpace = anchor.left - gap - margin;
   const fitsRight = rightSpace >= Math.min(card.width, viewport.width - margin * 2);
