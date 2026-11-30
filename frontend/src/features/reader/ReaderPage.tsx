@@ -1,3 +1,5 @@
+import { PassageTranslationCard } from '../translation/PassageTranslationCard';
+import type { PassageSelection } from './engine/selection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -75,6 +77,7 @@ export default function ReaderPage() {
   const [panel, setPanel] = useState<ReaderPanelName>('none');
   const [progress, setProgress] = useState<ProgressState>(EMPTY_PROGRESS);
   const [reloadToken, setReloadToken] = useState(0);
+  const [passage, setPassage] = useState<PassageSelection | null>(null);
   const [lookup, setLookup] = useState<{ selection: TextSelection; state: LookupViewState } | null>(null);
   const [activeRegion, setActiveRegion] = useState(0);
   const [playback, setPlayback] = useState<PlaybackState>({ audioId: null, status: 'idle' });
@@ -148,6 +151,10 @@ export default function ReaderPage() {
               lastAnchor.current = event.anchor.cfi;
               saverRef.current?.update(event.anchor);
             }
+          } else if (event.type === 'passage-selection') {
+            closeLookup(false);
+            if (event.selection) { lookupOpenRef.current = true; setPassage(event.selection); }
+            else if (event.error) setNotice('选区无法映射或超出限制，请选择同章连续英文正文（最多1000字符、16段）');
           } else if (event.type === 'selection') {
             if (event.selection) startLookup(event.selection);
             else if (event.error) {
@@ -242,33 +249,35 @@ export default function ReaderPage() {
   }, []);
 
   useEffect(() => {
-    if (!lookup) return;
+    if (!lookup && !passage) return;
     const outside = (event: PointerEvent) => {
       const path = event.composedPath();
-      if (path.some(node => node instanceof Element && node.closest('.dictionary-card'))) return;
+      if (path.some(node => node instanceof Element && node.closest('.dictionary-card, .translation-selection-card'))) return;
       closeLookup();
     };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [lookup]);
+  }, [lookup, passage]);
 
   function getPlayer(): PronunciationPlayer {
     if (!playerRef.current) playerRef.current = new PronunciationPlayer(setPlayback);
     return playerRef.current;
   }
 
-  function closeLookup() {
+  function closeLookup(invalidate = true) {
+    setPassage(null);
     lookupAbortRef.current?.abort();
     lookupAbortRef.current = null;
     lookupIdRef.current++;
     lookupOpenRef.current = false;
-    engineRef.current?.invalidateSelection();
+    if (invalidate) engineRef.current?.invalidateSelection();
     playerRef.current?.stop();
     setLookup(null);
     setActiveRegion(0);
   }
 
   function startLookup(selection: TextSelection) {
+    setPassage(null);
     const id = ++lookupIdRef.current;
     lookupAbortRef.current?.abort();
     const controller = new AbortController();
@@ -425,6 +434,7 @@ export default function ReaderPage() {
               </div>}
       </>}
 
+      {passage && <PassageTranslationCard key={JSON.stringify(passage.source)} bookId={bookId} selection={passage} onClose={() => closeLookup()} />}
       {lookup && <>
         <span className="reader-word-highlight" aria-hidden="true" style={{
           left: lookup.selection.rect.left, top: lookup.selection.rect.top,
@@ -435,7 +445,7 @@ export default function ReaderPage() {
           onRegion={index => { setActiveRegion(index); playerRef.current?.stop(); }}
           onRetry={() => startLookup(lookup.selection)}
           onPlay={audioId => getPlayer().play(audioId)}
-          onClose={closeLookup} />
+          onClose={() => closeLookup()} />
       </>}
     </main>
   </div>;

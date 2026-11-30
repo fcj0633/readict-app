@@ -4,12 +4,13 @@ import type { SelectionSource } from '../reader/engine/selection';
 import { favoriteApi } from './api';
 import type { FavoriteState } from './model';
 
-export function FavoriteButton({ lookupId, senseId, source, lemma, bookId }: { lookupId?: string; senseId?: string; source: SelectionSource; lemma: string; bookId?: string }) {
+export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, translationId }: { lookupId?: string; senseId?: string; source: SelectionSource; lemma: string; bookId?: string; translationId?: string | null }) {
   const [state, setState] = useState<FavoriteState | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const key = useRef<string | null>(null);
+  const frozenTranslation = useRef<string | null>(null);
   const locked = useRef(false);
   const mounted = useRef(true);
   const canSave = Boolean(lookupId && senseId);
@@ -39,8 +40,8 @@ export function FavoriteButton({ lookupId, senseId, source, lemma, bookId }: { l
         key.current = null;
         if (mounted.current) setState({ state: 'NOT_FAVORITED', favoriteId: null });
       } else if (canSave) {
-        key.current ??= crypto.randomUUID();
-        const saved = await favoriteApi.save(lookupId!, senseId!, source, key.current);
+        if (!key.current) { key.current = crypto.randomUUID(); frozenTranslation.current = translationId ?? null; }
+        const saved = await favoriteApi.save(lookupId!, senseId!, source, key.current, frozenTranslation.current);
         if (!mounted.current) return;
         key.current = null;
         setState(saved.resourceState === 'deleted' ? { state: 'NOT_FAVORITED', favoriteId: null } : { state: 'FAVORITED', favoriteId: saved.favoriteId });

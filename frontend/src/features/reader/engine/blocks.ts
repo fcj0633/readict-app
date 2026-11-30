@@ -120,3 +120,49 @@ export async function verifyBlocks(blocks: BlockText[], expected: { blockId: str
   }
   return true;
 }
+
+/** Canonical offset for both text offsets and element child-index boundaries. */
+export function boundaryOffset(root: Element, target: Node, offset: number): number | null {
+  if (!root.contains(target) || !Number.isInteger(offset) || offset < 0) return null;
+  let total = 0; let result: number | null = null;
+  const walk = (node: Node) => {
+    if (result !== null) return;
+    if (node.nodeType === 3) {
+      const text = node.nodeValue ?? '';
+      if (node === target) {
+        if (offset > text.length || (offset > 0 && offset < text.length && /[\uD800-\uDBFF]/.test(text[offset - 1]!) && /[\uDC00-\uDFFF]/.test(text[offset]!))) return;
+        result = total + offset;
+      } else total += text.length;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (node === target && offset > node.childNodes.length) return;
+    if ((node as Element).localName === 'br') { if (node === target && offset === 0) result = total; else total++; return; }
+    for (let i = 0; i <= node.childNodes.length; i++) {
+      if (node === target && i === offset) { result = total; return; }
+      if (i < node.childNodes.length) walk(node.childNodes[i]!);
+      if (result !== null) return;
+    }
+  };
+  walk(root); return result;
+}
+
+export function passageSegments(blocks: BlockText[], ids: string[], start: number, end: number) {
+  if (start < 0 || end <= start || blocks.length !== ids.length) return null;
+  const segments: { blockId: string; start: number; end: number }[] = [];
+  const texts: string[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!;
+    const a = Math.max(start, block.globalStart), b = Math.min(end, block.globalStart + block.text.length);
+    if (b <= a) continue;
+    for (const at of [a - block.globalStart, b - block.globalStart]) {
+      if (at > 0 && at < block.text.length && /[\uD800-\uDBFF]/.test(block.text[at - 1]!) && /[\uDC00-\uDFFF]/.test(block.text[at]!)) return null;
+    }
+    segments.push({ blockId: ids[i]!, start: a - block.globalStart, end: b - block.globalStart });
+    texts.push(block.text.slice(a - block.globalStart, b - block.globalStart));
+  }
+  if (!segments.length || segments.length > 16 || end > (blocks.at(-1)!.globalStart + blocks.at(-1)!.text.length)) return null;
+  const text = texts.join('\n');
+  if (!/[A-Za-z]/.test(text) || text.length > 2000 || Array.from(text).length > 1000) return null;
+  return { segments, text };
+}

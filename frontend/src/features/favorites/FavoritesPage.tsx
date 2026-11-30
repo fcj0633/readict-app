@@ -193,6 +193,7 @@ export default function FavoritesPage() {
         <h3 className="favorite-example-heading">原文例句</h3>
         {detail.examples.length ? detail.examples.map(example => <article className="favorite-example" key={example.id}>
           <p lang="en">{example.sentence.slice(0, example.wordStart)}<mark>{example.surface}</mark>{example.sentence.slice(example.wordEnd)}</p>
+          {example.translation && <p lang="zh-CN">{example.translation.text}</p>}
           <span>{example.bookTitle}</span>
         </article>) : <p className="favorite-empty-example">这条收藏暂时没有保存原文例句。</p>}
         <div className="dialog-actions">

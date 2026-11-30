@@ -20,9 +20,13 @@ import com.readict.shared.web.ApiProblem;
 @Service
 public class FavoriteService {
     /** favoriteId stays in the wire record for old request-hash compatibility; new clients never send it. */
-    public record SaveRequest(UUID lookupId, String senseId, UUID favoriteId, SourceContext source) {}
+    public record SaveRequest(UUID lookupId, String senseId, UUID favoriteId, SourceContext source, UUID translationId) {
+        public SaveRequest(UUID lookupId,String senseId,UUID favoriteId,SourceContext source){this(lookupId,senseId,favoriteId,source,null);}
+    }
+    private record LegacySaveRequest(UUID lookupId,String senseId,UUID favoriteId,SourceContext source) {}
     public record State(String state, UUID favoriteId) {}
     public record Saved(UUID favoriteId, String lemmaKey, String state, boolean createdWord, String resourceState) {}
+    private final com.readict.translation.application.TranslationService translations;
     private final FavoriteRepository db;
     private final BookMapper books;
     private final BookArtifactMapper artifacts;
@@ -33,7 +37,8 @@ public class FavoriteService {
 
     public FavoriteService(FavoriteRepository db, BookMapper books, BookArtifactMapper artifacts,
                            LookupSourceValidator sources, LookupReceiptStore receipts,
-                           Clock clock, TransactionTemplate template) {
+                           Clock clock, TransactionTemplate template, com.readict.translation.application.TranslationService translations) {
+        this.translations=translations;
         this.db=db; this.books=books; this.artifacts=artifacts;
         this.sources=sources; this.receipts=receipts; this.clock=clock;
         this.tx=new TransactionTemplate(template.getTransactionManager());
@@ -59,7 +64,8 @@ public class FavoriteService {
     public Saved save(UUID user, UUID request, SaveRequest body) {
         if(body==null || body.source()==null || body.lookupId()==null || body.favoriteId()!=null
                 || body.senseId()==null || body.senseId().isBlank()) invalid();
-        byte[] hash=hash(DictionaryJson.json(body));
+        byte[] hash=hash(body.translationId()==null ? DictionaryJson.json(new LegacySaveRequest(body.lookupId(),body.senseId(),body.favoriteId(),body.source()))
+            : DictionaryJson.json(List.of("m07-favorite-v2",body)));
         // A committed replay needs neither the book nor the dictionary.
         var previous=receipt(user,request);
         if(previous!=null && time(previous,"expires_at").isAfter(clock.instant())) return replay(user,hash,previous);
@@ -132,8 +138,11 @@ public class FavoriteService {
         }
         UUID favorite=id(word,"id");
         if(createdWord) {
+            var translation="sentence".equals(source.contextKind()) ? translations.snapshot(user,body.translationId(),source.sentence()) : null;
             db.insertExample(bytes(UUID.randomUUID()),bytes(favorite),source.contextKind(),source.sentence(),source.surface(),
-                source.wordStart(),source.wordEnd(),book.getTitle(),java.sql.Timestamp.from(now));
+                source.wordStart(),source.wordEnd(),book.getTitle(),java.sql.Timestamp.from(now),
+                translation==null?null:translation.get("id"),translation==null?null:text(translation,"translated_text"),
+                translation==null?null:text(translation,"provider"),translation==null?null:java.sql.Timestamp.from(time(translation,"translated_at")));
         }
         var result=new Saved(favorite,lemma,"FAVORITED",createdWord,"active");
         if(previous!=null) db.expireReceipt(bytes(user),bytes(request));

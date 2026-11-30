@@ -24,6 +24,18 @@ public class RateService {
         var buckets=List.of(bucket("login-account",account,600,5),bucket("login-ip",ip,600,20));
         reserve(buckets);return buckets;
     }
+    /** Must run inside the translation receipt reservation transaction. */
+    public void reserveTranslation(java.util.UUID user,int chars,int hour,int userDay,int globalDay) {
+        translationBucket(bucket("translation-global-day","global",86400,Integer.MAX_VALUE),chars,globalDay,false);
+        translationBucket(bucket("translation-user-day",user.toString(),86400,Integer.MAX_VALUE),chars,userDay,false);
+        translationBucket(bucket("translation-user-hour",user.toString(),3600,hour),chars,Long.MAX_VALUE,true);
+    }
+    private void translationBucket(Bucket b,int chars,long charLimit,boolean count) {
+        if(!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())throw new IllegalStateException("Transaction required");
+        mapper.reserveTranslation(b.scope(),b.key(),b.window(),b.window().plusSeconds(b.seconds()+86400L),chars);
+        if(mapper.characters(b.scope(),b.key(),b.window())>charLimit || (count && mapper.count(b.scope(),b.key(),b.window())>b.limit()))
+            throw new com.readict.shared.web.ApiProblem(429,"TRANSLATION_RATE_LIMITED","翻译额度已达上限",(int)Math.max(1,b.window().plusSeconds(b.seconds()).getEpochSecond()-clock.instant().getEpochSecond()));
+    }
     public void cleanup() { mapper.cleanup(clock.instant()); }
     public void registration(String ip) { reserve(List.of(bucket("register-ip",ip,3600,20))); }
     public Bucket bucket(String scope,String key,int seconds,int limit) {

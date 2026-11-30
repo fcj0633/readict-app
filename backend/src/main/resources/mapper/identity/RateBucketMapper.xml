@@ -6,4 +6,6 @@
  <select id="count" resultType="int">SELECT counter FROM rate_bucket WHERE scope=#{scope} AND key_hmac=#{key} AND window_start=#{window} FOR UPDATE</select>
  <update id="release">UPDATE rate_bucket SET counter=GREATEST(0,counter-1) WHERE scope=#{scope} AND key_hmac=#{key} AND window_start=#{window}</update>
  <delete id="cleanup">DELETE FROM rate_bucket WHERE expires_at &lt; #{now} LIMIT 200</delete>
+ <insert id="reserveTranslation">INSERT INTO rate_bucket(scope,key_hmac,window_start,counter,reserved_chars,expires_at) VALUES(#{scope},#{key},#{window},1,#{chars},#{expiry}) ON DUPLICATE KEY UPDATE counter=counter+1,reserved_chars=reserved_chars+#{chars}</insert>
+ <select id="characters" resultType="long">SELECT reserved_chars FROM rate_bucket WHERE scope=#{scope} AND key_hmac=#{key} AND window_start=#{window} FOR UPDATE</select>
 </mapper>

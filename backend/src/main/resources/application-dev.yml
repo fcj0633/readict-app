@@ -1,3 +1,6 @@
 spring:
+  flyway:
+    # M07 V11 is approved for readict_test only; dev migration needs separate authorization.
+    target: ${READICT_DEV_FLYWAY_TARGET:10}
   datasource:
     url: jdbc:mysql://127.0.0.1:3306/readict_dev?characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true

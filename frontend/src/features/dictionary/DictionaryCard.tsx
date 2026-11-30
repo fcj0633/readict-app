@@ -1,3 +1,5 @@
+import { useTranslation } from '../translation/useTranslation';
+import { TranslationPanel } from '../translation/TranslationPanel';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, Loader2, Volume2, X } from 'lucide-react';
 import { placeCard } from '../reader/preview/position';
@@ -45,6 +47,7 @@ function displayLemma(region: LookupRegion | undefined, surface: string): string
 }
 
 export function DictionaryCard({ bookId, selection, state, activeRegion, playback, onRegion, onRetry, onPlay, onClose }: Props) {
+  const translation = useTranslation({ kind: 'WORD_SENTENCE', bookId, wordSource: selection.source });
   const cardRef = useRef<HTMLElement | null>(null);
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' });
   const [expanded, setExpanded] = useState(false);
@@ -134,10 +137,6 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
           {expanded && <SenseGroups groups={moreGroups} />}
         </div>}
 
-        <div className="dictionary-context">
-          <span className="dictionary-context-caption">原文语境</span>
-          <p lang="en">{context.before}<mark>{context.word}</mark>{context.after}</p>
-        </div>
 
         <div className="dictionary-audio" aria-label="发音">
           {data.audioError ? <span>音频暂不可用</span>
@@ -157,10 +156,16 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
         <div className="dictionary-actions">
           {data.lookupId && primarySenseId
             ? <FavoriteButton key={`${data.lookupId}:${primarySenseId}`} lookupId={data.lookupId} senseId={primarySenseId}
-                source={data.source} lemma={lemma} bookId={bookId} />
+                source={data.source} lemma={lemma} translationId={selection.contextKind === 'sentence' ? translation.result?.translationId : null} bookId={bookId} />
             : <span>词条未确认，暂不可收藏</span>}
         </div>
       </>}
     </>}
+    <div className="dictionary-context">
+      <span className="dictionary-context-caption">原文语境</span>
+      <p lang="en">{context.before}<mark>{context.word}</mark>{context.after}</p>
+    </div>
+
+    <TranslationPanel translation={translation} label={selection.contextKind === 'fragment' ? '翻译原文片段' : '翻译原句'} />
   </section>;
 }

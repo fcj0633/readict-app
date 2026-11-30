@@ -19,7 +19,7 @@ async function read(response: Response): Promise<unknown> {
     const title = object(body) && typeof body.title === 'string' && body.title.length < 160 ? body.title : '请求未完成';
     if (code === 'CSRF_MISSING' || code === 'CSRF_INVALID') { discardCsrf(); void loadCsrf().catch(() => {}); }
     if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new Event('readict-session-expired'));
-    throw new ApiError(response.status, code, title, requestId, response.status >= 500 || response.status === 429);
+    throw new ApiError(response.status, code, title, requestId, response.status >= 500 || response.status === 429, retryAfterSeconds(response.headers.get('Retry-After')));
   }
   return body;
 }
@@ -97,3 +97,8 @@ function readXhr(xhr: XMLHttpRequest): unknown {
 }
 export function voidResponse(body: unknown): void { if (body !== undefined) throw new ApiError(0, 'INVALID_RESPONSE', '服务响应无法识别'); }
 export function invalid(): never { throw new ApiError(0, 'INVALID_RESPONSE', '服务响应无法识别'); }
+
+export function retryAfterSeconds(value: string | null): number | undefined {
+  if (!value || !/^\d{1,8}$/.test(value)) return undefined;
+  const seconds = Number(value); return seconds >= 0 && seconds <= 86400 ? seconds : undefined;
+}

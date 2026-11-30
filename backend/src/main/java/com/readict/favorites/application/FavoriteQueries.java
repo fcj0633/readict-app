@@ -66,7 +66,8 @@ public class FavoriteQueries {
 
     private Map<String,Object> example(Map<String,Object> row) {
         return map("id",id(row,"id"),"sentence",text(row,"sentence_snapshot"),"surface",text(row,"surface_snapshot"),
-                "wordStart",row.get("word_start"),"wordEnd",row.get("word_end"),"bookTitle",text(row,"book_title_snapshot"));
+                "wordStart",row.get("word_start"),"wordEnd",row.get("word_end"),"bookTitle",text(row,"book_title_snapshot"),"translation",text(row,"translation_snapshot")==null?null:
+                    map("text",text(row,"translation_snapshot"),"provider",text(row,"translation_provider"),"translatedAt",row.get("translated_at")==null?null:time(row,"translated_at")));
     }
 
     private static Map<String,Object> map(Object... pairs) {

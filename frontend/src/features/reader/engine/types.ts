@@ -1,5 +1,5 @@
 import type { Preferences } from '../../settings/model';
-import type { TextSelection } from './selection';
+import type { TextSelection, PassageSelection } from './selection';
 
 export interface ManifestSpineItem {
   chapterId: string;
@@ -84,6 +84,7 @@ export type ReaderErrorCode =
   | 'REFLOW_TIMEOUT' | 'IFRAME_UNSAFE' | 'PROGRESS_CONFLICT';
 
 export type ReaderEvent =
+  | { type: 'passage-selection'; selection: PassageSelection | null; error?: 'TEXT_INDEX_MISMATCH' | 'SELECTION_UNSUPPORTED' | 'TRANSLATION_TEXT_TOO_LONG' }
   | { type: 'ready'; spineHref: string }
   | { type: 'relocated'; spineHref: string; cfi: string; atStart: boolean; atEnd: boolean;
       page: number; totalPages: number; anchor: ReadingAnchor | null }

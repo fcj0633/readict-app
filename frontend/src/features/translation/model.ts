@@ -1,0 +1,16 @@
+import { ApiError } from '../../lib/api';
+import { object } from '../../lib/http';
+import type { SelectionSource, PassageSource } from '../reader/engine/selection';
+export type TranslationTarget = { kind: 'WORD_SENTENCE'; bookId: string; wordSource: SelectionSource } | { kind: 'PASSAGE'; bookId: string; passageSource: PassageSource };
+export interface TranslationResult { translationId: string | null; sourceText: string; text: string; provider: 'qwen'; model: 'qwen-mt-flash'; sourceLang: 'en'; targetLang: 'zh-CN'; translatedAt: string; cacheHit: boolean }
+export const sourceText = (target: TranslationTarget) => target.kind === 'WORD_SENTENCE' ? target.wordSource.sentence : target.passageSource.text;
+export function decodeTranslation(v: unknown, expected: string): TranslationResult {
+  if (!object(v) || v.sourceText !== expected || typeof v.text !== 'string' || !v.text.trim() || v.text.length > 8000 || Array.from(v.text).length > 4000 || v.provider !== 'qwen' || v.model !== 'qwen-mt-flash' || v.sourceLang !== 'en' || v.targetLang !== 'zh-CN' || typeof v.translatedAt !== 'string' || !Number.isFinite(Date.parse(v.translatedAt)) || typeof v.cacheHit !== 'boolean' || !(v.translationId === null || typeof v.translationId === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v.translationId))) throw new ApiError(0, 'INVALID_RESPONSE', '翻译响应无法识别', undefined, true);
+  return v as unknown as TranslationResult;
+}
+export function retryMode(code: string): 'same' | 'new' | 'confirm' | 'none' {
+  if (['TRANSLATION_RESULT_UNKNOWN', 'TRANSLATION_RESULT_EXPIRED'].includes(code)) return 'confirm';
+  if (['NETWORK_ERROR', 'INVALID_RESPONSE', 'TRANSLATION_IN_PROGRESS', 'TRANSLATION_TIMEOUT', 'TRANSLATION_UPSTREAM_UNAVAILABLE'].includes(code)) return 'same';
+  if (['TRANSLATION_INVALID_RESPONSE', 'TRANSLATION_UNAVAILABLE', 'TRANSLATION_RATE_LIMITED', 'TRANSLATION_BUSY'].includes(code)) return 'new';
+  return 'none';
+}

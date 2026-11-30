@@ -1,0 +1,8 @@
+.translation-panel { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--reader-border, #deddd8); font-size: 14px; }
+.translation-notice, .translation-panel small { color: var(--reader-muted, #73736d); font-size: 12px; line-height: 1.6; }
+.translation-text, .translation-source { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+.translation-selection-card.dictionary-preview { width: min(380px, calc(100vw - 24px)); }
+.translation-panel button { margin-top: 6px; }
+
+.translation-selection-card > .translation-source, .translation-selection-card > .translation-panel { margin: 12px 18px 16px; }
+.dictionary-card > .translation-panel { margin: 10px 18px 14px; }

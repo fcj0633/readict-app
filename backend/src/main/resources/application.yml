@@ -49,6 +49,11 @@ mybatis-plus:
     db-config:
       id-type: input
 readict:
+  translation:
+    enabled: ${READICT_TRANSLATION_ENABLED:false}
+    api-key: ${DASHSCOPE_API_KEY:}
+    base-url: ${BAILIAN_BASE_URL:}
+    persist-results: ${READICT_TRANSLATION_PERSIST_RESULTS:false}
   library:
     storage-root: ${READICT_BOOK_STORAGE_ROOT:}
     import:

@@ -18,6 +18,11 @@ class LookupSourceValidatorTest {
     private final LookupSourceValidator validator = new LookupSourceValidator(indexes);
     private final BookArtifactEntity artifact = artifact();
 
+    @Test void storageFailureRemainsUnavailable() {
+        when(indexes.chapter(any(), any())).thenThrow(new com.readict.shared.web.ApiProblem(503,"STORAGE_UNAVAILABLE","unavailable"));
+        assertThat(code(() -> validator.validate(artifact, source(TEXT,4,12)))).isEqualTo("STORAGE_UNAVAILABLE");
+    }
+
     @Test void rebuildsCanonicalSourceFromTheImmutableIndex() {
         when(indexes.chapter(eq(artifact), eq("OEBPS/Text/ch1.xhtml"))).thenReturn(index(TEXT, 0, TEXT.length()));
         SourceView result = validator.validate(artifact, source(TEXT, 4, 12));

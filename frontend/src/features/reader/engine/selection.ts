@@ -77,3 +77,7 @@ export function quoteParts(text: string, sentenceStart: number, sentenceEnd: num
 
 export function isHighSurrogate(code: number): boolean { return code >= 0xd800 && code <= 0xdbff; }
 export function isLowSurrogate(code: number): boolean { return code >= 0xdc00 && code <= 0xdfff; }
+
+export interface PassageSegment { blockId: string; start: number; end: number }
+export interface PassageSource { artifactId: string; spineHref: string; segments: PassageSegment[]; text: string }
+export interface PassageSelection { source: PassageSource; rect: SelectionRect }

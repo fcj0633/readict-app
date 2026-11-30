@@ -9,7 +9,7 @@ export interface FavoriteWord {
   id: string; lemma: string; ipa: string | null; groups: SenseGroup[];
   definitionStatus: 'complete' | 'snapshot'; dictionaryChanged: boolean; createdAt: string;
 }
-export interface WordExample { id: string; sentence: string; surface: string; wordStart: number; wordEnd: number; bookTitle: string }
+export interface WordExample { id: string; sentence: string; surface: string; wordStart: number; wordEnd: number; bookTitle: string; translation?: { text: string; provider: string | null; translatedAt: string | null } | null }
 export interface FavoriteDetail { favorite: FavoriteWord; examples: WordExample[] }
 export interface FavoritePage { items: FavoriteWord[]; nextCursor: string | null }
 export interface FavoriteSource { bookTitle: string }
@@ -52,7 +52,7 @@ export function decodeExample(v: unknown): WordExample {
   if (!object(v)) invalid();
   const sentence = str(v.sentence), surface = str(v.surface, 128), wordStart = count(v.wordStart), wordEnd = count(v.wordEnd);
   if (wordEnd <= wordStart || wordEnd > sentence.length || sentence.slice(wordStart, wordEnd) !== surface) invalid();
-  return { id: id(v.id), sentence, surface, wordStart, wordEnd, bookTitle: str(v.bookTitle, 512) };
+  return { id: id(v.id), sentence, surface, wordStart, wordEnd, bookTitle: str(v.bookTitle, 512), translation: v.translation == null ? null : decodeSnapshot(v.translation) };
 }
 
 export function decodeDetail(v: unknown): FavoriteDetail {
@@ -75,3 +75,8 @@ export function decodeStats(v: unknown): { words: number } {
 }
 
 export function returnPath(from: string | null): string | null { return from ? parseReaderPath(from) : null; }
+
+function decodeSnapshot(v: unknown) {
+  if (!object(v)) invalid();
+  return { text: str(v.text), provider: v.provider == null ? null : str(v.provider, 64), translatedAt: v.translatedAt == null ? null : date(v.translatedAt) };
+}

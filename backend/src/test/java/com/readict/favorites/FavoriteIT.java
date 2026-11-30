@@ -42,6 +42,7 @@ class FavoriteIT {
         catch (IOException ex) { throw new UncheckedIOException(ex); }
     }
 
+    @Autowired com.readict.translation.infrastructure.TranslationProperties translationConfig;
     @Autowired DataSource dataSource;
     @Autowired RegistrationService registration;
     @Autowired com.readict.favorites.application.FavoriteService favorites;
@@ -68,6 +69,8 @@ class FavoriteIT {
 
     @AfterEach void cleanup() throws Exception {
         verifyDatabase();
+        translationConfig.setPersistResults(false);
+        for (UUID user : users) { jdbc.update("DELETE FROM translation_request WHERE user_id=?",bytes(user)); jdbc.update("DELETE FROM sentence_translation WHERE user_id=?",bytes(user)); }
         for (String session : sessionIds) sessions.deleteById(session);
         for (UUID user : users) {
             jdbc.update("DELETE FROM mutation_receipt WHERE user_id=?", bytes(user));
@@ -212,6 +215,23 @@ class FavoriteIT {
         assertThat(http(client, "DELETE", "/favorites/" + saved.favoriteId(), null, null).statusCode()).isEqualTo(403);
         assertThat(http(client, "DELETE", "/favorites/" + saved.favoriteId(), null, token).statusCode()).isEqualTo(204);
         trackSession(client);
+    }
+
+    @Test void authorizedFirstSnapshotAndLegacyHashRemainCompatible() throws Exception {
+        var seed=seed();var legacy=request(seed,4,"孩子");UUID translation=UUID.randomUUID();
+        jdbc.update("INSERT INTO sentence_translation(id,user_id,cache_key,provider,model,policy_version,source_lang,target_lang,source_text,translated_text,translated_at,expires_at) VALUES(?,?,?,'qwen','qwen-mt-flash','m07-v1','en','zh-CN',?,?,UTC_TIMESTAMP(3),DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 DAY))",
+            bytes(translation),bytes(seed.userId()),new byte[32],legacy.source().sentence(),"孩子们看见孩子们。");
+        translationConfig.setPersistResults(true);
+        var body=new com.readict.favorites.application.FavoriteService.SaveRequest(legacy.lookupId(),legacy.senseId(),null,legacy.source(),translation);
+        var saved=favorites.save(seed.userId(),UUID.randomUUID(),body);
+        var examples=(java.util.List<?>)queries.detail(seed.userId(),saved.favoriteId()).get("examples");
+        assertThat(((Map<?,?>)((Map<?,?>)examples.getFirst()).get("translation")).get("text")).isEqualTo("孩子们看见孩子们。");
+        favorites.delete(seed.userId(),saved.favoriteId());
+        UUID key=UUID.randomUUID();var without=favorites.save(seed.userId(),key,legacy);
+        var row=jdbc.queryForMap("SELECT request_hash FROM mutation_receipt WHERE user_id=? AND request_id=?",bytes(seed.userId()),bytes(key));
+        var old=new LinkedHashMap<String,Object>();old.put("lookupId",legacy.lookupId());old.put("senseId",legacy.senseId());old.put("favoriteId",null);old.put("source",legacy.source());
+        assertThat((byte[])row.get("request_hash")).isEqualTo(MessageDigest.getInstance("SHA-256").digest(com.readict.lexical.core.DictionaryJson.json(old).getBytes(StandardCharsets.UTF_8)));
+        assertThat(favorites.save(seed.userId(),key,legacy).favoriteId()).isEqualTo(without.favoriteId());
     }
 
     private void trackSession(java.net.http.HttpClient client) {

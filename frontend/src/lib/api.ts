@@ -1,7 +1,7 @@
 export type SystemStatus = { status: 'UP'; service: 'readict'; requestId: string };
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public title: string,
-    public requestId?: string, public retryable = false) { super(title); this.name = 'ApiError'; }
+    public requestId?: string, public retryable = false, public retryAfter?: number) { super(title); this.name = 'ApiError'; }
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);

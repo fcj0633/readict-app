@@ -50,6 +50,7 @@ public class LookupSourceValidator {
         try {
             chapter = indexes.chapter(artifact, source.spineHref());
         } catch (ApiProblem problem) {
+            if (problem.status() >= 500) throw problem;
             throw new ApiProblem(422, "SOURCE_INVALID", "阅读位置不可用");
         }
         JsonNode block = null;

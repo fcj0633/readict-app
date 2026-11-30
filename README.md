@@ -132,7 +132,7 @@ java -jar $readictTool audio-activate --dataset <音频数据集UUID> --expected
 
 ## M03 本机书籍导入与书架
 
-范围：私有存储、有界上传、EPUB 解析与清洗、确定性阅读产物与文本索引、导入任务、书架 API 与前端书架页。阅读器与进度、点词查词和收藏已由 M04～M05／CR-0006 接入；M07 翻译、M08 清理巡检、M09 阶段验收仍未开发。
+范围：私有存储、有界上传、EPUB 解析与清洗、确定性阅读产物与文本索引、导入任务、书架 API 与前端书架页。阅读器与进度、点词查词和收藏已由 M04～M05／CR-0006 接入；M07 主动翻译已完成本机 MVP（见下文），M08 清理巡检、M09 阶段验收仍未开发。
 
 环境：书籍私有根目录用 `READICT_BOOK_STORAGE_ROOT`，末级目录名必须为 `readict_test`／`readict_dev`，未配置时书籍接口返回 503，其他模块不受影响。上传上限 25 MiB；`spring.servlet.multipart` 已在 `application.yml` 设为 26 MB／28 MB 并由业务再校验。V7 已在 `readict_test` 与 `readict_dev` 执行（开发库于 2026-11-23 经用户批准执行：首次迁移 1 个、二次启动 0 个，既有词典／音频计数不变）。
 
@@ -151,7 +151,7 @@ mvn -Pmysql-it verify
 限制与未验收项：前端书架页已用 Edge（headless）完成一次自动截图检查（空态、导入进度、完成态、删除确认、390px 单列，截图见实施记录），人工确认仍建议；A03（无封面/无目录）、A05（条目与总量预算）、A07（DTD/XXE）、A11（崩溃接管）、A12（发布后 DB 失败）已有单测或集成覆盖；真实 EPUB、V03 全量恶意矩阵与 M08 清理执行仍待办，详见设计仓库 [M03 实施记录](../readict-design/validation/implementation/m03/2026-11-23-local/README.md)。`artifactId` 下载不支持 Range；阅读器已由 M04 接入，书架“打开”进入真实阅读页。
 ## M04 本机阅读内核与进度
 
-范围：`/reader/:bookId` 阅读页、epub.js 单页分页、CFI＋quote 恢复、进度保存与冲突、V8 `reading_progress`、`GET/PUT /api/v1/books/{id}/progress` 与书架进度联动。M05 点词查词与 CR-0006 收藏已接入；M07 翻译仍未开发。
+范围：`/reader/:bookId` 阅读页、epub.js 单页分页、CFI＋quote 恢复、进度保存与冲突、V8 `reading_progress`、`GET/PUT /api/v1/books/{id}/progress` 与书架进度联动。M05 点词查词与 CR-0006 收藏已接入；M07 主动原句与选区翻译已完成本机 MVP（见下文）。
 
 环境：V8 已在 `readict_test` 与 `readict_dev` 执行；dev 于 2026-11-23 经用户批准，首次 1 个、二次启动 0 个迁移，既有词典／音频计数不变。前端依赖 `epubjs@0.3.93`（BSD-2-Clause，包自带 TypeScript 类型），执行 `npm ci` 后生效。
 
@@ -175,3 +175,18 @@ mvn -Pmysql-it verify
 V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句内偏移、书名快照和翻译占位；历史主体、例句、书名、偏移与回执保留。V1～V9 不修改；本次只迁移 `readict_test`（首次 V10 成功），`readict_dev` 仍为 V9，未经批准不迁移。真实数据库测试用 `mvn -Pmysql-it verify`；普通 `mvn test` 不连接数据库。
 
 登录、注册、找回密码默认手机号且手机号在第一位；邮箱切换、+86 规范化、密码和恢复契约不变。详细记录见 [CR-0006 验证记录](../readict-design/validation/implementation/cr-0006/2026-11-28/README.md)。
+
+
+## M07 主动原句与选区翻译
+
+点词保持本地词典、录音和两态收藏；词典卡片可主动“翻译原句”。直接选择连续英文短语、从句或句子可打开独立翻译浮层，点击后才外发，翻译不产生收藏。上限1000 Unicode字符、2000 UTF-16单元、16个同章连续正文块；跨块使用LF，不支持跨iframe、隐藏页面或任意文本输入。
+
+后端新增 `POST /api/v1/translations`（Session、CSRF、UUID Idempotency-Key），通过Java调用百炼 `qwen-mt-flash`；前端不持密钥。默认 `READICT_TRANSLATION_ENABLED=false`、`READICT_TRANSLATION_PERSIST_RESULTS=false`，缺配置只使翻译不可用。已有 `DASHSCOPE_API_KEY`、`BAILIAN_BASE_URL` 只在后端读取，不打印、不放VITE变量。基础地址要求官方HTTPS百炼兼容路径 `/compatible-mode/v1`。
+
+**数据库：V11仅已在readict_test验证，开发库保持V10。** dev配置默认Flyway目标为10，避免普通启动带入V11；不要为启用翻译擅自修改目标。开发库迁移及持久化权限需另行确认，批准后才显式设置 `READICT_DEV_FLYWAY_TARGET`。保持翻译关闭时不访问V11表，原有业务仍可运行。
+
+独立测试服务沿用 `. .\.local\Load-LocalEnvironment.ps1 test`，采用独立端口、私有存储末级目录 `readict_test`，先核验连接库；真实外呼必须显式设置 `READICT_TRANSLATION_ENABLED=true`。持久缓存及首次收藏译文快照仅在有权处理/保存时启用；本轮批准仅限测试库自编语料，验证后清理。默认即时模式只保留用户隔离的5分钟有界内存结果及不含正文的24小时回执。同key查询结果不会自动重发；UNKNOWN/EXPIRED需用户明确确认新请求，取消不能保证云端未计费。
+
+验证：前端 `npm run lint`、`npm test`、`npm run build`；后端 `mvn test` 及 test环境 `mvn -Pmysql-it '-Dit.test=TranslationIT,FavoriteIT' verify`。普通测试不调用云API；`QwenLiveTest`仅在显式 `READICT_M07_LIVE_SMOKE=true` 时执行2次自编语料外呼，默认跳过，不要无预算重复执行。
+
+本轮真实调用5次，未重做模型选型；实现、数据库状态、截图与未验证项见 [M07实施报告](../readict-design/validation/implementation/m07/2026-11-30/README.md)。原句译文仅在首次收藏、完整句子及授权持久化条件下可随例句保存；不自动补写旧收藏，不新增句子收藏或已删除的定位字段。

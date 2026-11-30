@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeDetail, decodePage, decodeSaved, decodeSources, decodeState, decodeWord, returnPath } from './model';
+import { decodeExample, decodeDetail, decodePage, decodeSaved, decodeSources, decodeState, decodeWord, returnPath } from './model';
 
 const f = '00000000-0000-4000-8000-000000000001';
 const groups = [{ senseId: 's1', pos: 'verb', rawPos: 'V-T', zh: '接受;领受' }];
@@ -33,4 +33,13 @@ test('only local reader paths are valid return targets', () => {
   assert.equal(returnPath('https://example.com'), null);
   assert.equal(returnPath('//evil.test'), null);
   assert.equal(returnPath(`/reader/${f}`), `/reader/${f}`);
+});
+
+test('translation snapshots preserve historical nullable metadata and reject invalid payloads', () => {
+  const example = { id: f, sentence: 'The boat arrived.', surface: 'boat', wordStart: 4, wordEnd: 8, bookTitle: 'Self-authored' };
+  const old = decodeExample({ ...example, translation: { text: '船到了。', provider: null, translatedAt: null } });
+  assert.equal(old.translation?.text, '船到了。'); assert.equal(old.translation?.provider, null);
+  const current = decodeExample({ ...example, translation: { text: '船到了。', provider: 'qwen', translatedAt: '2026-11-30T10:00:00Z' } });
+  assert.equal(current.translation?.provider, 'qwen');
+  assert.throws(() => decodeExample({ ...example, translation: { text: 42 } }));
 });

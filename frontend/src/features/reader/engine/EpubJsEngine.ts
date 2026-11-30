@@ -1,6 +1,6 @@
 import ePub from 'epubjs';
 import type { Book, Contents, Location, Rendition } from 'epubjs';
-import { collectBlocks, globalOffsetOf, locate, rangeForGlobal, verifyBlocks, type BlockText } from './blocks';
+import { boundaryOffset, passageSegments, collectBlocks, globalOffsetOf, locate, rangeForGlobal, verifyBlocks, type BlockText } from './blocks';
 import { buildQuote, findQuote, quoteMatches } from './anchor';
 import { wordAt, sentenceAt, sentenceWordRange, quoteParts, type TextSelection } from './selection';
 import { themeRules } from './preferences';
@@ -9,7 +9,7 @@ import type {
   RestoreResult, TextIndexChapter,
 } from './types';
 
-interface ChapterCache { blocks: BlockText[]; index: TextIndexChapter; verified: boolean }
+interface ChapterCache { root: Element | null; blocks: BlockText[]; index: TextIndexChapter; verified: boolean }
 
 const STABLE_QUIET_MS = 150;
 const STABLE_MAX_MS = 2000;
@@ -53,6 +53,7 @@ export class EpubJsEngine implements ReaderEngine {
   private keyboardDocuments = new WeakSet<Document>();
   private selectionDocuments = new WeakSet<Document>();
   private selectionGeneration = 0;
+  private selectionCancels = new Set<() => void>();
 
   constructor(options: ReaderEngineOptions) {
     this.host = options.host;
@@ -148,6 +149,7 @@ export class EpubJsEngine implements ReaderEngine {
   /** Resolve the saved target from verified indexed text, without wrapping EPUB nodes. */
   invalidateSelection(): void {
     this.selectionGeneration++;
+    for (const cancel of this.selectionCancels) cancel();
   }
 
   async next(): Promise<void> { await this.navigate('next'); }
@@ -316,14 +318,14 @@ export class EpubJsEngine implements ReaderEngine {
 
   private async chapterBlocks(spineHref: string, refresh = false): Promise<ChapterCache> {
     const cached = this.cache.get(spineHref);
-    if (cached && !refresh) return cached;
+    if (cached && !refresh && cached.root === this.docRoot()) return cached;
     const index = await this.loadIndex(spineHref);
     const root = this.docRoot();
     const blocks = root ? collectBlocks(root) : [];
     const verified = root ? await verifyBlocks(blocks, index.blocks.map(block => ({
       blockId: block.blockId, length: block.utf16Length, hash: block.textHash,
     }))) : false;
-    const value: ChapterCache = { blocks, index, verified };
+    const value: ChapterCache = { root, blocks, index, verified };
     this.cache.set(spineHref, value);
     return value;
   }
@@ -362,6 +364,7 @@ export class EpubJsEngine implements ReaderEngine {
     this.keyboardDocuments.add(document_);
     const keyboardDocument = document_;
     const handler = (event: KeyboardEvent) => {
+      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'ArrowRight') { event.preventDefault(); this.onKey?.('next'); }
       else if (event.key === 'ArrowLeft') { event.preventDefault(); this.onKey?.('previous'); }
       else if (event.key === 'Escape') this.onKey?.('escape');
@@ -377,22 +380,67 @@ export class EpubJsEngine implements ReaderEngine {
     if (!document_ || this.selectionDocuments.has(document_)) return;
     this.selectionDocuments.add(document_);
     const selectionDocument = document_;
-    const handler = (event: MouseEvent) => {
+    let dragging = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let fingerprint = '';
+    const capture = () => {
+      clearTimeout(timer);
+      if (dragging || this.disposed) return;
+      const native = selectionDocument.getSelection();
+      if (!native || native.isCollapsed || native.rangeCount !== 1) return;
+      const range = native.getRangeAt(0).cloneRange();
+      const root = this.docRoot(), href = this.currentHref();
+      if (!root || root.ownerDocument !== selectionDocument || !root.contains(range.startContainer) || !root.contains(range.endContainer) || !href) {
+        this.emit({ type: 'passage-selection', selection: null, error: 'SELECTION_UNSUPPORTED' }); return;
+      }
+      const start = boundaryOffset(root, range.startContainer, range.startOffset);
+      const end = boundaryOffset(root, range.endContainer, range.endOffset);
+      if (start === null || end === null || end <= start) { this.emit({ type: 'passage-selection', selection: null, error: 'SELECTION_UNSUPPORTED' }); return; }
+      const mark = `${href}:${start}:${end}:${this.selectionGeneration}`;
+      if (mark === fingerprint) return;
+      fingerprint = mark;
+      const generation = this.selectionGeneration;
+      const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0);
+      const rect = native.anchorNode === range.startContainer && native.anchorOffset === range.startOffset ? rects.at(-1) : rects[0];
+      const frame = this.host.querySelector('iframe')?.getBoundingClientRect();
+      if (!rect || !frame) return;
+      void this.chapterBlocks(href).then(chapter => {
+        if (this.disposed || generation !== this.selectionGeneration || root !== this.docRoot() || href !== this.currentHref()) return;
+        const current = selectionDocument.getSelection();
+        if (!current || current.isCollapsed || current.rangeCount !== 1) return;
+        const actual = current.getRangeAt(0);
+        if (actual.startContainer !== range.startContainer || actual.startOffset !== range.startOffset || actual.endContainer !== range.endContainer || actual.endOffset !== range.endOffset) return;
+        if (!chapter.verified) { this.emit({ type: 'passage-selection', selection: null, error: 'TEXT_INDEX_MISMATCH' }); return; }
+        const passage = passageSegments(chapter.blocks, chapter.index.blocks.map(b => b.blockId), start, end);
+        if (!passage) { this.emit({ type: 'passage-selection', selection: null, error: 'SELECTION_UNSUPPORTED' }); return; }
+        this.emit({ type: 'passage-selection', selection: { source: { artifactId: this.manifest.artifactId, spineHref: href, ...passage }, rect: {
+          left: rect.left + frame.left, right: rect.right + frame.left, top: rect.top + frame.top, bottom: rect.bottom + frame.top, width: rect.width, height: rect.height,
+        } } });
+      }).catch(() => { if (!this.disposed && generation === this.selectionGeneration) this.emit({ type: 'passage-selection', selection: null, error: 'SELECTION_UNSUPPORTED' }); });
+    };
+    const down = () => { dragging = true; clearTimeout(timer); fingerprint = ''; this.selectionGeneration++; this.emit({ type: 'selection', selection: null }); };
+    const changed = () => { clearTimeout(timer); const generation = this.selectionGeneration; if (!dragging) timer = setTimeout(() => { if (generation === this.selectionGeneration) capture(); }, 125); };
+    const up = (event: PointerEvent) => {
+      dragging = false;
       if (event.button !== 0 || event.defaultPrevented) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('a,button,input,textarea,select,[role="button"],[contenteditable="true"]')) return;
       const current = selectionDocument.getSelection();
-      if (current && !current.isCollapsed) return;
+      if (current && !current.isCollapsed) { capture(); return; }
+      const target = event.target && (event.target as Node).nodeType === 1 ? event.target as Element : null;
+      if (target?.closest('a,button,input,textarea,select,[role="button"],[contenteditable="true"]')) return;
       const generation = ++this.selectionGeneration;
       void this.selectionAt(selectionDocument, event.clientX, event.clientY, generation).then(result => {
         if (this.disposed || generation !== this.selectionGeneration) return;
         if (result && 'error' in result) this.emit({ type: 'selection', selection: null, error: result.error });
-        else if (result) this.emit({ type: 'selection', selection: result });
-        else this.emit({ type: 'selection', selection: null });
-      }).catch(() => { /* A dictionary query failing must not turn a blank click into a selection. */ });
+        else this.emit({ type: 'selection', selection: result ?? null });
+      }).catch(() => {});
     };
-    selectionDocument.addEventListener('pointerup', handler);
-    this.cleanups.push(() => selectionDocument.removeEventListener('pointerup', handler));
+    const cancel = () => { dragging = false; clearTimeout(timer); this.selectionGeneration++; };
+    const invalidate = () => clearTimeout(timer); this.selectionCancels.add(invalidate);
+    selectionDocument.addEventListener('pointerdown', down);
+    selectionDocument.addEventListener('pointerup', up);
+    selectionDocument.addEventListener('pointercancel', cancel);
+    selectionDocument.addEventListener('selectionchange', changed);
+    this.cleanups.push(() => { this.selectionCancels.delete(invalidate); clearTimeout(timer); selectionDocument.removeEventListener('pointerdown', down); selectionDocument.removeEventListener('pointerup', up); selectionDocument.removeEventListener('pointercancel', cancel); selectionDocument.removeEventListener('selectionchange', changed); });
   }
 
   private async selectionAt(document_: Document, clientX: number, clientY: number, generation: number):
