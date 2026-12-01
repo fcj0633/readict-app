@@ -9,6 +9,7 @@ const emptyPlayback: PlaybackState = { audioId: null, status: 'idle' };
 export function useFavoriteAudio(preference: string) {
   const [playback, setPlayback] = useState<PlaybackState>(emptyPlayback);
   const [loadingWord, setLoadingWord] = useState<string | null>(null);
+  const [activeWord, setActiveWord] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const player = useRef<PronunciationPlayer | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -22,7 +23,11 @@ export function useFavoriteAudio(preference: string) {
   }, []);
 
   function playerInstance(): PronunciationPlayer {
-    player.current ??= new PronunciationPlayer(setPlayback);
+    player.current ??= new PronunciationPlayer(state => {
+      setPlayback(state);
+      const word = currentWord.current;
+      if (state.status === 'error' && word) setErrors(value => ({ ...value, [word]: '播放失败，请重试' }));
+    });
     return player.current;
   }
 
@@ -30,12 +35,13 @@ export function useFavoriteAudio(preference: string) {
     request.current?.abort();
     request.current = null;
     currentWord.current = null;
+    setActiveWord(null);
     setLoadingWord(null);
     player.current?.stop();
   }
 
   async function play(wordId: string) {
-    if (currentWord.current === wordId && (playback.status === 'loading' || playback.status === 'playing')) {
+    if (currentWord.current === wordId && (loadingWord === wordId || playback.status === 'loading' || playback.status === 'playing')) {
       stop();
       return;
     }
@@ -44,6 +50,7 @@ export function useFavoriteAudio(preference: string) {
     const controller = new AbortController();
     request.current = controller;
     currentWord.current = wordId;
+    setActiveWord(wordId);
     setLoadingWord(wordId);
     setErrors(value => { const next = { ...value }; delete next[wordId]; return next; });
     try {
@@ -66,12 +73,13 @@ export function useFavoriteAudio(preference: string) {
     } catch (caught) {
       if (controller.signal.aborted) return;
       currentWord.current = null;
+      setActiveWord(null);
       setPlayback(emptyPlayback);
       setErrors(value => ({ ...value, [wordId]: caught instanceof Error ? caught.message : '发音暂不可用' }));
     } finally {
-      if (currentWord.current === wordId) setLoadingWord(null);
+      if (request.current === controller && !controller.signal.aborted && currentWord.current === wordId) setLoadingWord(null);
     }
   }
 
-  return { playback, loadingWord, errors, play, stop };
+  return { playback, loadingWord, activeWord, errors, play, stop };
 }

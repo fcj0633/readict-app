@@ -9,12 +9,26 @@ import com.readict.lexical.application.LookupSourceValidator;
 import com.readict.lexical.core.DictionaryJson;
 import com.readict.reading.application.ReadingIndexCache;
 import com.readict.shared.web.ApiProblem;
+import com.readict.favorites.infrastructure.persistence.FavoriteRepository;
 import tools.jackson.databind.JsonNode;
 @Component
 public class TranslationSourceResolver {
     private final BookMapper books;private final BookArtifactMapper artifacts;private final LookupSourceValidator words;private final ReadingIndexCache indexes;private final TranslationProperties config;
-    public TranslationSourceResolver(BookMapper b,BookArtifactMapper a,LookupSourceValidator w,ReadingIndexCache i,TranslationProperties c){books=b;artifacts=a;words=w;indexes=i;config=c;}
+    private final FavoriteRepository favorites;
+    public TranslationSourceResolver(BookMapper b,BookArtifactMapper a,LookupSourceValidator w,ReadingIndexCache i,TranslationProperties c){this(b,a,w,i,c,null);}
+    @org.springframework.beans.factory.annotation.Autowired
+    public TranslationSourceResolver(BookMapper b,BookArtifactMapper a,LookupSourceValidator w,ReadingIndexCache i,TranslationProperties c,FavoriteRepository f){books=b;artifacts=a;words=w;indexes=i;config=c;favorites=f;}
     public String resolve(UUID user,Request r){
+        if(r!=null && "FAVORITE_EXAMPLE".equals(r.kind())) {
+            if(!"en".equals(r.sourceLang()) || !"zh-CN".equals(r.targetLang()) || r.bookId()!=null || r.wordSource()!=null || r.passageSource()!=null || r.favoriteSource()==null || r.favoriteSource().favoriteId()==null || r.favoriteSource().exampleId()==null)
+                throw new ApiProblem(400,"INVALID_REQUEST","请选择一种翻译来源");
+            var row=requireOwned(user,r);
+            String existing=FavoriteRepository.text(row,"translation_snapshot");
+            if(existing!=null && !existing.isBlank())throw new ApiProblem(409,"FAVORITE_EXAMPLE_ALREADY_TRANSLATED","已有译文，请刷新详情");
+            if(!Set.of("sentence","fragment","SENTENCE","FRAGMENT").contains(FavoriteRepository.text(row,"context_kind")))throw invalid();
+            String text=FavoriteRepository.text(row,"sentence_snapshot");validateText(text,config.getMaxCodePoints());return text;
+        }
+        if(r!=null && r.favoriteSource()!=null)throw new ApiProblem(400,"INVALID_REQUEST","请选择一种翻译来源");
         if(r==null || r.bookId()==null || !"en".equals(r.sourceLang()) || !"zh-CN".equals(r.targetLang()) || !("WORD_SENTENCE".equals(r.kind()) || "PASSAGE".equals(r.kind()))) throw new ApiProblem(400,"INVALID_REQUEST","翻译请求格式有误");
         boolean word="WORD_SENTENCE".equals(r.kind());
         if(word ? r.wordSource()==null || r.passageSource()!=null : r.passageSource()==null || r.wordSource()!=null) throw new ApiProblem(400,"INVALID_REQUEST","请选择一种翻译来源");
@@ -48,6 +62,12 @@ public class TranslationSourceResolver {
             text=canonical.toString();if(!text.equals(s.text()))throw invalid();
         }
         validateText(text,config.getMaxCodePoints());return text;
+    }
+    public Map<String,Object> requireOwned(UUID user,Request request) {
+        var source=request.favoriteSource();
+        var row=favorites.ownedExample(user,source.favoriteId(),source.exampleId());
+        if(row==null)throw new ApiProblem(404,"FAVORITE_EXAMPLE_NOT_FOUND","收藏例句已不可用");
+        return row;
     }
     public static void validateText(String text,int max){
         if(text==null || text.isBlank() || !text.matches("(?s).*[A-Za-z].*"))throw new ApiProblem(422,"TRANSLATION_TEXT_UNSUPPORTED","请选择包含英文的正文");

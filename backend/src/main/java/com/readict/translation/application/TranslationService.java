@@ -30,10 +30,17 @@ public class TranslationService {
         sources=s;provider=p;config=c;db=d;tx=new TransactionTemplate(t.getTransactionManager());rates=r;clock=k;slots=new Semaphore(Math.max(1,c.getMaxInflight()));
     }
     public Response translate(UUID user,UUID request,Request body){
+        Response response=translateResolved(user,request,body);
+        if("FAVORITE_EXAMPLE".equals(body.kind()))sources.requireOwned(user,body);
+        return response;
+    }
+    private Response translateResolved(UUID user,UUID request,Request body){
         if(!config.isEnabled())throw new ApiProblem(503,"TRANSLATION_UNAVAILABLE","翻译功能尚未启用");
         String exact=sources.resolve(user,body);
         byte[] cache=hash(DictionaryJson.json(List.of("m07-v1","qwen","qwen-mt-flash","en","zh-CN",exact)));
-        byte[] requestHash=hash(DictionaryJson.json(List.of("m07-request-v1",body)));
+        byte[] requestHash="FAVORITE_EXAMPLE".equals(body.kind())
+            ? hash(DictionaryJson.json(List.of("m07-favorite-request-v1",body,exact)))
+            : hash(DictionaryJson.json(List.of("m07-request-v1",new LegacyRequest(body))));
         String key=user+":"+HexFormat.of().formatHex(cache);
         var previous=db.receipt(bytes(user),bytes(request));if(previous!=null)return replay(user,previous,requestHash,key,exact);
         CompletableFuture<Response> flight=new CompletableFuture<>();var existing=flights.putIfAbsent(key,flight);

@@ -122,7 +122,7 @@ class FavoriteIT {
         assertThat((List<?>) detail.get("examples")).hasSize(1);
         assertThat((List<?>) detail.get("examples")).allSatisfy(value -> assertThat((String) ((Map<?, ?>) value).get("bookTitle")).isEqualTo("Reading Book"));
         assertThat(queries.stats(seed.userId()).get("words")).isEqualTo(1L);
-        assertThat((List<?>) queries.list(seed.userId(), "words", "child", "Reading Book", "recent", "", 20).get("items")).hasSize(1);
+        assertThat((List<?>) queries.list(seed.userId(), "words", "", "Reading Book", "recent", "", 20).get("items")).hasSize(1);
         assertThat((List<?>) queries.sources(seed.userId()).get("items")).hasSize(1);
     }
 
@@ -146,7 +146,7 @@ class FavoriteIT {
         assertThat(code(() -> queries.detail(other.userId(), saved.favoriteId()))).isEqualTo("FAVORITE_NOT_FOUND");
         assertThat(code(() -> favorites.delete(other.userId(), saved.favoriteId()))).isEqualTo("FAVORITE_NOT_FOUND");
         assertThat(code(() -> favorites.state(other.userId(), request(seed, 4, "x").lookupId(), "sense"))).isEqualTo("LOOKUP_NOT_FOUND");
-        assertThat((List<?>) queries.list(seed.userId(), "words", "%_!", "", "recent", "", 20).get("items")).isEmpty();
+        assertThat(code(() -> queries.list(seed.userId(), "words", "%_!", "", "recent", "", 20))).isEqualTo("INVALID_REQUEST");
         assertThat(code(() -> queries.list(seed.userId(), "words", "", "", "recent", "invalid", 20))).isEqualTo("INVALID_REQUEST");
         assertThat(code(() -> queries.list(seed.userId(), "sentences", "", "", "recent", "", 20))).isEqualTo("INVALID_REQUEST");
     }
@@ -211,6 +211,8 @@ class FavoriteIT {
         assertThat(list.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
         assertThat(json.readTree(list.body()).path("items").size()).isEqualTo(1);
         assertThat(http(client, "GET", "/favorites?view=sentences", null, null).statusCode()).isEqualTo(400);
+        assertThat(http(client, "GET", "/favorites?q=child", null, null).statusCode()).isEqualTo(400);
+        assertThat(http(client, "POST", "/translations", "{\"kind\":\"FAVORITE_EXAMPLE\",\"sourceLang\":\"en\",\"targetLang\":\"zh-CN\",\"favoriteSource\":{\"favoriteId\":\""+saved.favoriteId()+"\",\"exampleId\":\""+UUID.randomUUID()+"\"}}", null).statusCode()).isEqualTo(403);
         assertThat(http(client, "GET", "/favorites/" + saved.favoriteId(), null, null).statusCode()).isEqualTo(200);
         assertThat(http(client, "DELETE", "/favorites/" + saved.favoriteId(), null, null).statusCode()).isEqualTo(403);
         assertThat(http(client, "DELETE", "/favorites/" + saved.favoriteId(), null, token).statusCode()).isEqualTo(204);
@@ -240,6 +242,24 @@ class FavoriteIT {
     }
 
     private record Seed(UUID userId, UUID bookId, UUID artifactId) {}
+    @Test void emptyQueryKeysetPaginationKeepsLegacyScopeAndRejectsSearchCursors() throws Exception {
+        Seed seed=seed();favorites.save(seed.userId(),UUID.randomUUID(),request(seed,4,"first"));
+        for(String lemma:List.of("it_alpha","it_beta")) jdbc.update("INSERT INTO user_favorite_word(id,user_id,lemma_key,lemma,first_surface,pos_snapshot,meaning_snapshot,lemma_method,normalization_version,created_at) VALUES(?,?,?,?,?,'noun','义项','EXACT','col-normalize-v1',CURRENT_TIMESTAMP(3))",bytes(UUID.randomUUID()),bytes(seed.userId()),lemma,lemma,lemma);
+        var seen=new HashSet<Object>();String cursor="";
+        do {
+            var page=queries.list(seed.userId(),"words","","","recent",cursor,1);
+            var rows=(List<?>)page.get("items");assertThat(rows).hasSize(1);assertThat(seen.add(((Map<?,?>)rows.getFirst()).get("id"))).isTrue();
+            String next=(String)page.get("nextCursor");if(next==null)break;
+            String decoded=new String(Base64.getUrlDecoder().decode(next),StandardCharsets.UTF_8);
+            assertThat(decoded).startsWith(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest("cr6|words|recent||".getBytes(StandardCharsets.UTF_8)))+"|");
+            cursor=next;
+        } while(seen.size()<4);
+        assertThat(seen).hasSize(3);
+        assertThat((List<?>)queries.list(seed.userId(),"words","","Reading Book","old","",20).get("items")).hasSize(1);
+        assertThat((List<?>)queries.list(newUser(),"words","","","recent","",20).get("items")).isEmpty();
+        String oldSearch=Base64.getUrlEncoder().withoutPadding().encodeToString(("wrong-scope|2026-01-01T00:00:00Z|"+UUID.randomUUID()).getBytes(StandardCharsets.UTF_8));
+        assertThat(code(()->queries.list(seed.userId(),"words","","","recent",oldSearch,20))).isEqualTo("INVALID_REQUEST");
+    }
     private Seed seed() throws Exception { return seed(newUser()); }
     private Seed seed(UUID userId) throws Exception {
         UUID bookId = UUID.randomUUID(), artifactId = UUID.randomUUID(), origin = UUID.randomUUID();

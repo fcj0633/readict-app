@@ -50,13 +50,14 @@
     FROM favorite_word_context c JOIN user_favorite_word w ON w.id=c.favorite_word_id
     WHERE w.user_id=#{user} ORDER BY c.book_title_snapshot
   </select>
+  <select id="ownedExample" resultType="map">
+    SELECT c.id,c.favorite_word_id,c.context_kind,c.sentence_snapshot,c.translation_snapshot
+    FROM favorite_word_context c JOIN user_favorite_word w ON w.id=c.favorite_word_id
+    WHERE w.user_id=#{user} AND w.id=#{favorite} AND c.id=#{example}
+  </select>
   <select id="list" resultType="map">
     SELECT w.* FROM user_favorite_word w
     WHERE w.user_id=#{user}
-    <if test="pattern != null">
-      AND (w.lemma LIKE #{pattern} ESCAPE '!'
-        OR EXISTS(SELECT 1 FROM favorite_word_context x WHERE x.favorite_word_id=w.id AND x.sentence_snapshot LIKE #{pattern} ESCAPE '!'))
-    </if>
     <if test="sourceTitle != null">
       AND EXISTS(SELECT 1 FROM favorite_word_context x WHERE x.favorite_word_id=w.id AND x.book_title_snapshot=#{sourceTitle})
     </if>

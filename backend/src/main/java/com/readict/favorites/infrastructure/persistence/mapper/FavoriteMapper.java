@@ -21,4 +21,5 @@ public interface FavoriteMapper {
     Map<String,Object> stats(@Param("user") byte[] user);
     List<Map<String,Object>> sources(@Param("user") byte[] user);
     List<Map<String,Object>> examples(@Param("user") byte[] user,@Param("favorite") byte[] favorite);
+    Map<String,Object> ownedExample(@Param("user") byte[] user,@Param("favorite") byte[] favorite,@Param("example") byte[] example);
 }

@@ -69,7 +69,7 @@ class TranslationIT {
             jdbc.update("DELETE FROM rate_bucket WHERE scope IN('translation-user-day','translation-user-hour') AND key_hmac=?",key);
             jdbc.update("DELETE FROM translation_request WHERE user_id=?",bytes(user));jdbc.update("DELETE FROM sentence_translation WHERE user_id=?",bytes(user));}
         for(UUID book:books){jdbc.update("UPDATE book SET active_artifact_id=NULL WHERE id=?",bytes(book));jdbc.update("DELETE FROM book_chapter WHERE artifact_id IN(SELECT id FROM book_artifact WHERE book_id=?)",bytes(book));jdbc.update("DELETE FROM book_artifact WHERE book_id=?",bytes(book));jdbc.update("DELETE FROM book WHERE id=?",bytes(book));}
-        for(UUID user:users){jdbc.update("DELETE FROM user_settings WHERE user_id=?",bytes(user));jdbc.update("DELETE FROM app_user WHERE id=?",bytes(user));deleteTree(STORAGE.resolve("users").resolve(user.toString()));}
+        for(UUID user:users){jdbc.update("DELETE FROM user_favorite_word WHERE user_id=?",bytes(user));jdbc.update("DELETE FROM user_settings WHERE user_id=?",bytes(user));jdbc.update("DELETE FROM app_user WHERE id=?",bytes(user));deleteTree(STORAGE.resolve("users").resolve(user.toString()));}
     }
     private com.readict.translation.api.TranslationDtos.Request passage(Seed seed,String text,int start,int end){
         return new com.readict.translation.api.TranslationDtos.Request("PASSAGE",seed.bookId(),"en","zh-CN",null,new com.readict.translation.api.TranslationDtos.PassageSource(seed.artifactId(),HREF,List.of(new com.readict.translation.api.TranslationDtos.Segment("b-1",start,end)),text));
@@ -122,6 +122,64 @@ class TranslationIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM translation_request WHERE user_id=?",Integer.class,bytes(a.userId()))).isZero();
     }
     private record Seed(UUID userId, UUID bookId, UUID artifactId) {}
+    private record Example(UUID user,UUID favorite,UUID example) {}
+    private Example example(UUID user,String sentence) {
+        UUID favorite=UUID.randomUUID(),example=UUID.randomUUID();
+        jdbc.update("INSERT INTO user_favorite_word(id,user_id,lemma_key,lemma,first_surface,pos_snapshot,meaning_snapshot,lemma_method,normalization_version,created_at) VALUES(?,?,?,?,?,'noun','测试义项','EXACT','col-normalize-v1',CURRENT_TIMESTAMP(3))",bytes(favorite),bytes(user),favorite.toString(),"harbor","harbor");
+        jdbc.update("INSERT INTO favorite_word_context(id,favorite_word_id,context_kind,sentence_snapshot,surface_snapshot,word_start,word_end,book_title_snapshot,created_at) VALUES(?,?,'sentence',?,'harbor',0,6,'Self-authored',CURRENT_TIMESTAMP(3))",bytes(example),bytes(favorite),sentence);
+        return new Example(user,favorite,example);
+    }
+    private com.readict.translation.api.TranslationDtos.Request favorite(Example e) {
+        return new com.readict.translation.api.TranslationDtos.Request("FAVORITE_EXAMPLE",null,"en","zh-CN",null,null,new com.readict.translation.api.TranslationDtos.FavoriteSource(e.favorite(),e.example()));
+    }
+    @Test void favoriteSnapshotsTranslateWithoutAnyBookAndStayInstant() {
+        UUID user=newUser(),other=newUser();var a=example(user,"A quiet harbor welcomes the boat.");var b=example(user,"A quiet harbor welcomes the boat.");
+        UUID key=UUID.randomUUID();assertThat(translations.translate(user,key,favorite(a)).translationId()).isNull();
+        assertThat(translations.translate(user,key,favorite(a)).cacheHit()).isTrue();
+        assertThat(translations.translate(user,UUID.randomUUID(),favorite(b)).cacheHit()).isTrue();
+        assertThatThrownBy(()->translations.translate(user,key,favorite(b))).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        assertThatThrownBy(()->translations.translate(other,UUID.randomUUID(),favorite(a))).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("FAVORITE_EXAMPLE_NOT_FOUND");
+        assertThatThrownBy(()->translations.translate(user,UUID.randomUUID(),favorite(new Example(user,b.favorite(),a.example())))).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("FAVORITE_EXAMPLE_NOT_FOUND");
+        org.mockito.Mockito.verify(provider,org.mockito.Mockito.times(1)).translate("A quiet harbor welcomes the boat.");
+        assertThat(jdbc.queryForObject("SELECT translation_snapshot FROM favorite_word_context WHERE id=?",String.class,bytes(a.example()))).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sentence_translation WHERE user_id=?",Integer.class,bytes(user))).isZero();
+    }
+    @Test void invalidAndPreviouslyTranslatedExamplesNeverCallProvider() {
+        UUID user=newUser();var e=example(user,"A harbor.");
+        jdbc.update("UPDATE favorite_word_context SET translation_snapshot='历史译文',translation_provider=NULL WHERE id=?",bytes(e.example()));
+        assertThatThrownBy(()->translations.translate(user,UUID.randomUUID(),favorite(e))).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("FAVORITE_EXAMPLE_ALREADY_TRANSLATED");
+        for(String text:List.of("   ","...", "a".repeat(1001))) {
+            var bad=example(user,text);assertThatThrownBy(()->translations.translate(user,UUID.randomUUID(),favorite(bad))).isInstanceOf(ApiProblem.class);
+        }
+        var mixed=new com.readict.translation.api.TranslationDtos.Request("FAVORITE_EXAMPLE",UUID.randomUUID(),"en","zh-CN",null,null,favorite(e).favoriteSource());
+        assertThatThrownBy(()->translations.translate(user,UUID.randomUUID(),mixed)).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("INVALID_REQUEST");
+        org.mockito.Mockito.verifyNoInteractions(provider);
+    }
+    @Test void deletionDuringProviderCallAndCachedReplayRecheckOwnership() {
+        UUID user=newUser();var e=example(user,"A boat leaves the harbor.");
+        org.mockito.Mockito.when(provider.translate("A boat leaves the harbor.")).thenAnswer(invocation->{
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            jdbc.update("DELETE FROM user_favorite_word WHERE id=?",bytes(e.favorite()));
+            return new com.readict.translation.domain.TranslationProvider.Result("船离开港湾。","qwen-mt-flash",null,null);
+        });
+        UUID key=UUID.randomUUID();assertThatThrownBy(()->translations.translate(user,key,favorite(e))).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("FAVORITE_EXAMPLE_NOT_FOUND");
+        assertThatThrownBy(()->translations.translate(user,key,favorite(e))).isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("FAVORITE_EXAMPLE_NOT_FOUND");
+        org.mockito.Mockito.verify(provider,org.mockito.Mockito.times(1)).translate("A boat leaves the harbor.");
+    }
+    @Test void legacySixFieldDigestRemainsReplayable() throws Exception {
+        var a=seed();String sentence="The children see children.";
+        var wordSource=new com.readict.lexical.api.DictionaryLookupDtos.SourceContext(a.artifactId(),HREF,"b-1",0,sentence.length(),sentence,"children",4,12,"epubcfi(/6/2!/4/2/1:4)","epubcfi(/6/2!/4/2/1:0)",new com.readict.lexical.api.DictionaryLookupDtos.Quote(sentence,""," 100%_!"));
+        for(var body:List.of(passage(a,"children",4,12),new com.readict.translation.api.TranslationDtos.Request("WORD_SENTENCE",a.bookId(),"en","zh-CN",wordSource,null))) {
+        UUID key=UUID.randomUUID();translations.translate(a.userId(),key,body);
+        var old=new LinkedHashMap<String,Object>();old.put("kind",body.kind());old.put("bookId",body.bookId());old.put("sourceLang",body.sourceLang());old.put("targetLang",body.targetLang());old.put("wordSource",body.wordSource());old.put("passageSource",body.passageSource());
+        byte[] digest=MessageDigest.getInstance("SHA-256").digest(com.readict.lexical.core.DictionaryJson.json(List.of("m07-request-v1",old)).getBytes(StandardCharsets.UTF_8));
+        assertThat(jdbc.queryForObject("SELECT request_hash FROM translation_request WHERE user_id=? AND request_id=?",byte[].class,bytes(a.userId()),bytes(key))).isEqualTo(digest);
+        jdbc.update("UPDATE translation_request SET request_hash=? WHERE user_id=? AND request_id=?",digest,bytes(a.userId()),bytes(key));
+        assertThat(translations.translate(a.userId(),key,body).cacheHit()).isTrue();
+        }
+        org.mockito.Mockito.verify(provider,org.mockito.Mockito.times(1)).translate("children");
+        org.mockito.Mockito.verify(provider,org.mockito.Mockito.times(1)).translate(sentence);
+    }
     private Seed seed() throws Exception { return seed(newUser()); }
     private Seed seed(UUID userId) throws Exception {
         UUID bookId = UUID.randomUUID(), artifactId = UUID.randomUUID(), origin = UUID.randomUUID();

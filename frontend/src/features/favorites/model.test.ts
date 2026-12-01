@@ -35,11 +35,12 @@ test('only local reader paths are valid return targets', () => {
   assert.equal(returnPath(`/reader/${f}`), `/reader/${f}`);
 });
 
-test('translation snapshots preserve historical nullable metadata and reject invalid payloads', () => {
+test('translation snapshots preserve nullable metadata and ignore invalid optional translations', () => {
   const example = { id: f, sentence: 'The boat arrived.', surface: 'boat', wordStart: 4, wordEnd: 8, bookTitle: 'Self-authored' };
   const old = decodeExample({ ...example, translation: { text: '船到了。', provider: null, translatedAt: null } });
   assert.equal(old.translation?.text, '船到了。'); assert.equal(old.translation?.provider, null);
   const current = decodeExample({ ...example, translation: { text: '船到了。', provider: 'qwen', translatedAt: '2026-11-30T10:00:00Z' } });
   assert.equal(current.translation?.provider, 'qwen');
-  assert.throws(() => decodeExample({ ...example, translation: { text: 42 } }));
+  assert.equal(decodeExample({ ...example, translation: { text: 42 } }).translation, null);
+  assert.equal(decodeExample({ ...example, translation: { text: '   ', provider: null, translatedAt: null } }).translation, null);
 });

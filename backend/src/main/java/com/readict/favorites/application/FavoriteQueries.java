@@ -15,11 +15,11 @@ public class FavoriteQueries {
     public FavoriteQueries(FavoriteRepository db,FavoriteLexicalView lexical) { this.db=db; this.lexical=lexical; }
 
     public Map<String,Object> list(UUID user,String view,String q,String source,String sort,String cursor,int limit) {
+        if(!q.isEmpty()) throw new ApiProblem(400,"INVALID_REQUEST","收藏关键词搜索已取消");
         if(!"words".equals(view) || !Set.of("recent","old").contains(sort) || limit<1 || limit>100 || q.length()>100 || source.length()>512)
             FavoriteService.invalid();
         Map<String,Object> filter=new HashMap<>();
         filter.put("recent",sort.equals("recent")); filter.put("user",bytes(user));
-        filter.put("pattern",q.isEmpty()?null:"%"+escape(q)+"%");
         filter.put("sourceTitle",source.isEmpty()?null:source);
         filter.put("limit",limit+1);
         String scope=HexFormat.of().formatHex(FavoriteService.hash("cr6|words|"+sort+"|"+q+"|"+source));
@@ -40,10 +40,9 @@ public class FavoriteQueries {
             var last=rows.getLast();
             next=Base64.getUrlEncoder().withoutPadding().encodeToString((scope+"|"+time(last,"created_at")+"|"+id(last,"id")).getBytes(StandardCharsets.UTF_8));
         }
-        return map("items",rows.stream().map(row -> word(row,3)).toList(),"nextCursor",next);
+        return map("items",rows.stream().map(row -> word(row,2)).toList(),"nextCursor",next);
     }
 
-    static String escape(String text) { return text.replace("!","!!").replace("%","!%").replace("_","!_"); }
 
     public Map<String,Object> stats(UUID user) { return db.stats(user); }
 

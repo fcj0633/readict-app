@@ -200,3 +200,11 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 根据后续反馈，已统一简洁词性缩写、去除语法附加信息和未知横杠，将查词词性列收紧至44px/8px；收藏列表与详情同步简化。86项前端测试、lint及build通过，本次无翻译调用；见[词性与间距修正记录](../readict-design/validation/implementation/ux-u04/2026-11-30-pos-fix/README.md)。
 
 当前最终排版按后续预览确认改为每条释义显示词性、取消额外编号、32px/8px Grid及连续词性组间距，展开按钮位于全部可见释义底部，收藏详情同步。按用户要求移除翻译外发说明，仍仅点击按钮发送翻译请求；86项测试、lint、build通过，见[释义排版最终记录](../readict-design/validation/implementation/ux-u04/2026-11-30-final/README.md)。
+
+## UX-U05 收藏词汇库与例句主动翻译
+
+收藏列表取消关键词搜索，只显示单词、前两条真实义项摘要、快捷发音和详情入口；保留来源、最近/最早排序、游标分页和全库总数。详情按容器宽度1080px切换非模态右侧面板与窄屏弹窗，保留完整逐条词性释义、音标、录音、例句及取消收藏。
+
+`GET /api/v1/favorites` 兼容缺省/空 `q`，非空返回400；旧非搜索游标保持兼容。`POST /api/v1/translations` 新增 `kind=FAVORITE_EXAMPLE`，请求只包含固定语言及 `favoriteSource:{favoriteId,exampleId}`，不传书籍或正文；需要Session、CSRF和UUID幂等键。服务端从当前用户拥有的例句快照取原文，不要求原书仍存在，返回前复核归属。已有合法译文直接展示，新译文只即时显示，不自动保存到例句；不新增迁移或开启持久化。
+
+验证、真实页面截图、单次供应商外呼及材料缺口见[UX-U05实施记录](../readict-design/validation/implementation/ux-u05/2026-12-01/README.md)。最终视觉待用户评审；测试库音频未配置，不将错误分支检查描述为真实录音试听通过。

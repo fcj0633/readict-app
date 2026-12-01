@@ -4,7 +4,7 @@ import { translate } from './api';
 import { retryMode, type TranslationResult, type TranslationTarget } from './model';
 export function useTranslation(target: TranslationTarget) {
   const targetKey = JSON.stringify(target);
-  const [state, setState] = useState<{ phase: 'idle' | 'pending' | 'ready' | 'error'; result?: TranslationResult; message?: string; mode?: ReturnType<typeof retryMode>; until?: number }>({ phase: 'idle' });
+  const [state, setState] = useState<{ phase: 'idle' | 'pending' | 'ready' | 'error'; result?: TranslationResult; message?: string; code?: string; mode?: ReturnType<typeof retryMode>; until?: number }>({ phase: 'idle' });
   const current = useRef({ key: '', targetKey, generation: 0, controller: null as AbortController | null, busy: false });
   useEffect(() => {
     const value = current.current; value.controller?.abort(); value.generation++; value.key = ''; value.busy = false; value.targetKey = targetKey; setState({ phase: 'idle' });
@@ -20,7 +20,7 @@ export function useTranslation(target: TranslationTarget) {
     catch (caught) {
       if (controller.signal.aborted || generation !== value.generation) return;
       const error = caught instanceof ApiError ? caught : new ApiError(0, 'NETWORK_ERROR', '翻译连接中断');
-      setState({ phase: 'error', message: error.message, mode: retryMode(error.code), until: error.retryAfter ? Date.now() + error.retryAfter * 1000 : undefined });
+      setState({ phase: 'error', message: error.message, code: error.code, mode: retryMode(error.code), until: error.retryAfter ? Date.now() + error.retryAfter * 1000 : undefined });
     } finally { if (generation === value.generation) value.busy = false; }
   }
   return { ...(current.current.targetKey === targetKey ? state : { phase: 'idle' as const }), run };

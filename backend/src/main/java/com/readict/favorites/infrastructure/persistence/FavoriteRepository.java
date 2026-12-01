@@ -38,4 +38,5 @@ public class FavoriteRepository {
     public Map<String,Object> stats(UUID user) { return mapper.stats(bytes(user)); }
     public List<Map<String,Object>> sources(UUID user) { return mapper.sources(bytes(user)); }
     public List<Map<String,Object>> examples(UUID user,UUID favorite) { return mapper.examples(bytes(user),bytes(favorite)); }
+    public Map<String,Object> ownedExample(UUID user,UUID favorite,UUID example) { return mapper.ownedExample(bytes(user),bytes(favorite),bytes(example)); }
 }

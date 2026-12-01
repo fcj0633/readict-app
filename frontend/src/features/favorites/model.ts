@@ -52,7 +52,12 @@ export function decodeExample(v: unknown): WordExample {
   if (!object(v)) invalid();
   const sentence = str(v.sentence), surface = str(v.surface, 128), wordStart = count(v.wordStart), wordEnd = count(v.wordEnd);
   if (wordEnd <= wordStart || wordEnd > sentence.length || sentence.slice(wordStart, wordEnd) !== surface) invalid();
-  return { id: id(v.id), sentence, surface, wordStart, wordEnd, bookTitle: str(v.bookTitle, 512), translation: v.translation == null ? null : decodeSnapshot(v.translation) };
+  let translation: WordExample['translation'] = null;
+  if (v.translation != null) {
+    try { const saved = decodeSnapshot(v.translation); if (saved.text.trim()) translation = saved; }
+    catch { /* Invalid optional historical translation must not hide the valid original example. */ }
+  }
+  return { id: id(v.id), sentence, surface, wordStart, wordEnd, bookTitle: str(v.bookTitle, 512), translation };
 }
 
 export function decodeDetail(v: unknown): FavoriteDetail {
