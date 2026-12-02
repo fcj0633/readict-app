@@ -120,7 +120,7 @@ test('audit exposes cross-lemma root SEE identity risk without changing r4 mappi
   assert.deepEqual(audit.forms,formal.forms);assert.equal(audit.identityWarnings[0].reason,'ROOT_SEE_IS_NOT_LEMMA_EQUIVALENCE_PROOF');assert.equal(formal.identityWarnings.length,0);
 });
 test('formal commands reject experiment and unknown experimental names',()=>{
-  for(const args of [['convert','--experiment','e01'],['validate','--experiment','e01'],['diagnose','--experiment','e02']]) {
+  for(const args of [['convert','--experiment','e01'],['validate','--experiment','e01'],['diagnose','--experiment','e03']]) {
     const r=spawnSync(process.execPath,[cli,...args],{encoding:'utf8'});assert.equal(r.status,2);assert.equal(r.stdout,'');
   }
 });

@@ -14,6 +14,32 @@ export function text(n, omit = () => false) {
   if (blocked(n) || omit(n)) return '';
   return n.nodeName === '#text' ? n.value : (n.childNodes ?? []).map(c => text(c, omit)).join('');
 }
+// Decoded text intervals point to whole original text nodes. Entity expansion
+// means decoded offsets must never be presented as raw HTML offsets.
+export function textEvidence(root, omit = () => false) {
+  const parts = []; let decoded = '';
+  function visit(n) {
+    if (blocked(n) || omit(n)) return;
+    if (n.nodeName === '#text') { const start = decoded.length; decoded += n.value; parts.push({ decodedStart:start, decodedEnd:decoded.length, sourceRange:range(n) }); }
+    else for (const c of n.childNodes ?? []) visit(c);
+  }
+  visit(root);
+  const start = decoded.search(/\S/u), end = decoded.trimEnd().length;
+  const at = i => start < 0 ? 0 : decoded.slice(start, Math.max(start, Math.min(i,end))).replace(/\s+/gu,' ').length;
+  return { value:compact(decoded), offsetBasis:'DECODED_COMPACT_BODY', fragments:parts.map(p=>({...p,compactStart:at(p.decodedStart),compactEnd:at(p.decodedEnd)})) };
+}
+export function aroundNode(root, pivot, omit = () => false) {
+  let after = false; const beforeNodes = new Set(), afterNodes = new Set();
+  function visit(n) {
+    if (blocked(n) || omit(n)) return;
+    if (n === pivot) { after = true; return; }
+    if (n.nodeName === '#text') (after ? afterNodes : beforeNodes).add(n);
+    else for (const c of n.childNodes ?? []) visit(c);
+  }
+  visit(root);
+  const select = selected => textEvidence(root,n=>omit(n)||(n.nodeName==='#text'&&!selected.has(n))||n===pivot);
+  return {before:select(beforeNodes),after:select(afterNodes)};
+}
 export const range = n => n.sourceCodeLocation ? { startOffset: n.sourceCodeLocation.startOffset, endOffset: n.sourceCodeLocation.endOffset, unit: 'UTF16_CODE_UNIT' } : null;
 export function sourceHead(value) {
   if (!value || !value.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(value) || [...value].length > 128 || Buffer.byteLength(value) > 512) return { type: 'INVALID', key: null };

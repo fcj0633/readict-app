@@ -14,6 +14,14 @@ E01只把有可靠DOM证据、且所属组件已有独立义项的短语导航�
 
 trace将旧r4包标为comparisonOnly，成功记录的导航警告不显示为必要引用失败。映射审计复用正式转换的同一计算函数，但只输出诊断文件；targetComponentKey是源组件坐标，不是可导入entryId，不生成manifest。所有结果均为diagnosticOnly、releaseEligible=false，不能把离线覆盖投影当作活动数据库查询。全量HTML／释义和审计文件仍只留本机忽略目录。
 
+## E02 中文边界与子词条实验（Q01-03）
+
+`diagnose`／`trace` 增加 `--experiment e02`（独立E02）及 `--experiment e01-e02`（组合）。分别标记 `col-extract-r4-e02`、`col-extract-r4-e01-e02`；仅组合模式启用E01导航作用域。默认r4和独立E01保留原输出；正式convert／validate拒绝所有实验参数。
+
+E02只补充原规则未解析的边界：完整英文句后、与中文相接的平衡英文括注；以及有显式引用目标佐证的整段拉丁词形中文说明。保留括注及词形，不按首个汉字截取。英文有“of .”等缺口时继续隔离，不用中文补原型；纯数字不作为中文义项。新增关系断言仅为证据，不能自动扩展词形映射。
+
+未知子词头会阻断其后的归属，直到可靠主／子头或新区域重新锚定；major边界不清除未知状态。子词不继承主词IPA或lemma。整记录采用策略不变，实验文件不能导入。trace保留安全文本节点范围和DECODED_COMPACT_BODY偏移，实体解码后的字符位置不是原HTML偏移。详细结果与源风险见设计仓库Q01-03报告。
+
 ## 缺词追踪（Q01-01，只读诊断）
 
 `npm run trace -- --mdx <MDX> --words-file <UTF-8词表> --diagnostic <r4诊断目录> --bundle <r4正式包> --out <全新目录>`。

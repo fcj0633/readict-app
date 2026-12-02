@@ -34,3 +34,24 @@ export function segment(value, { localized = false } = {}) {
   const boundary = candidates[0];
   return { zh: value.slice(boundary), ruleId: 'COL_BILINGUAL_LEXICAL_UNITS', boundary };
 }
+// Experimental supplementation only: old successful boundaries stay untouched.
+export function segmentE02(value, { targets = [], headword = '' } = {}) {
+  const old = segment(value); if (old) return old;
+  const units = lexicalUnits(value); if (!units?.length || !han(value)) return null;
+  const candidates=[];
+  for (const unit of units) {
+    // A complete Latin parenthetical unit belongs to the Chinese suffix. The
+    // English prefix must end a sentence, and contain no earlier Chinese.
+    if (!/^[（(][A-Za-z][A-Za-z .,'’\-]*[）)]\p{Script=Han}/u.test(unit.value)) continue;
+    const prefix=value.slice(0,unit.start).trim();
+    if (prefix && !han(prefix) && /[A-Za-z]/u.test(prefix) && /[.!?]["”']?$/u.test(prefix) && !/[→←]/u.test(prefix)
+      && !/\b(?:of|as|for)\s+[.,;:]/iu.test(prefix)) candidates.push(unit.start);
+  }
+  if (candidates.length===1) return {zh:value.slice(candidates[0]),boundary:candidates[0],ruleId:'E02_LATIN_PAREN_TRANSLATION'};
+  if (candidates.length>1) return null;
+  // Whole Chinese form statement, not a generic first-Han fallback. The
+  // literal Latin target must be explicitly present in the source reference.
+  const form=value.match(/^([A-Za-z][A-Za-z'’\-]*)的(?:过去式(?:(?:及|和)过去分词)?|过去分词|现在分词|复数(?:形式)?|比较级|最高级)[。.]?$/u);
+  if (form && targets.some(t=>t.toLowerCase()===form[1].toLowerCase()) && headword) return {zh:value,boundary:0,ruleId:'E02_EXPLICIT_LATIN_FORM_TRANSLATION'};
+  return null;
+}

@@ -7,7 +7,7 @@ import { fingerprint } from './parser-adapter.mjs';
 export async function auditMappings({diagnostic,out}) {
   try { await access(join(diagnostic,'.partial')); throw new Error('DIAGNOSTIC_INCOMPLETE'); } catch(e){if(e.code!=='ENOENT')throw e;}
   const report=JSON.parse(await readFile(join(diagnostic,'quality-report.json'),'utf8'));
-  if(!report.diagnosticOnly||!['col-extract-r4','col-extract-r4-e01'].includes(report.rulesVersion))throw new Error('DIAGNOSTIC_VERSION_UNSUPPORTED');
+  if(!report.diagnosticOnly||!['col-extract-r4','col-extract-r4-e01','col-extract-r4-e02','col-extract-r4-e01-e02'].includes(report.rulesVersion))throw new Error('DIAGNOSTIC_VERSION_UNSUPPORTED');
   const before=await fingerprint(join(diagnostic,'candidates.jsonl'));
   await mkdir(out);await writeFile(join(out,'.partial'),'mapping audit incomplete\n',{flag:'wx'});
   const entries=[],disposition=[],refs=[];

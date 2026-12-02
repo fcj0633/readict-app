@@ -37,7 +37,7 @@ export async function main(args = process.argv.slice(2)) {
 try {
   const { values, positionals } = parseArgs({ args, options: { experiment: { type: 'string' }, mdx: { type: 'string' }, mdd: { type: 'string' }, out: { type: 'string' }, bundle: { type: 'string' }, 'words-file': { type: 'string' }, diagnostic: { type: 'string' }, 'dataset-version': { type: 'string' }, 'allow-local-mvp': { type: 'boolean' } }, allowPositionals: true, strict: true });
   const command=positionals[0];
-  if (values.experiment !== undefined && (!['diagnose','trace'].includes(command) || values.experiment!=='e01')) throw new Error('USAGE: experiment e01 is diagnostic only');
+  if (values.experiment !== undefined && (!['diagnose','trace'].includes(command) || !['e01','e02','e01-e02'].includes(values.experiment))) throw new Error('USAGE: experiment e01/e02/e01-e02 is diagnostic only');
   if (positionals.length!==1 || !['inspect','diagnose','convert','validate','trace','audit-mappings'].includes(command) || (command==='validate' ? !values.bundle : command==='audit-mappings' ? !values.diagnostic : !values.mdx) || (['diagnose','convert','trace','audit-mappings'].includes(command) && !values.out) || (command==='trace' && !values['words-file'])) throw new Error('USAGE: inspect | diagnose | convert | validate | trace | audit-mappings');
   const result = command==='audit-mappings' ? await auditMappings(values) : command==='trace' ? await trace(values) : command==='inspect' ? await inspect(values) : command==='diagnose' ? await diagnose(values) : command==='convert' ? await convert(values) : await validate(values);
   console.log(JSON.stringify(result, null, 2));

@@ -1,9 +1,9 @@
 import { parse } from 'parse5';
-import { attr, compact, has, nodes, range, sourceHead, text } from './evidence.mjs';
-import { segment } from './segment.mjs';
+import { attr, compact, has, nodes, range, sourceHead, text, textEvidence, aroundNode } from './evidence.mjs';
+import { segment, segmentE02 } from './segment.mjs';
 import { entryKey } from './identity.mjs';
 import { reference, phraseNavigation, scopeReference } from './references.mjs';
-import { experimentRules } from './experiment.mjs';
+import { experimentRules, hasExperiment } from './experiment.mjs';
 export { nodes, text } from './evidence.mjs';
 export const rulesVersion = 'col-extract-r4';
 export const posOf = raw => /^N(?:-|$)/u.test(raw) ? 'noun' : /^V(?:-|$)/u.test(raw) ? 'verb' : /^ADJ(?:-|$)/u.test(raw) ? 'adjective' : /^ADV(?:-|$)/u.test(raw) ? 'adverb' : ({ PRON: 'pronoun', PREP: 'preposition', CONJ: 'conjunction', DET: 'determiner', EXCLAM: 'interjection', INTERJ: 'interjection' })[raw] ?? 'unknown';
@@ -17,10 +17,11 @@ function labelKind(value) {
 }
 export function extract(source, { experiment } = {}) {
   const rulesVersion = experimentRules(experiment);
+  const e01=hasExperiment(experiment,'e01'),e02=hasExperiment(experiment,'e02');
   const pendingScopes = new Map();
   const issues = []; const regions = []; const references = []; const notes = []; const evidence = [];
   const issue = (issueCode, region = null, field = null, sourceRange = null) => issues.push({ sourceOrdinal: source.sourceOrdinal, indexKey: source.indexKey, region, field, issueCode, severity: 'ERROR', rulesVersion, sourceRecordHash: source.sourceRecordHash, sourceRange, disposition: 'PENDING_REVIEW' });
-  const finish = (outcome, extra = {}) => ({ outcome, regions: outcome === 'FAIL' ? [] : regions, quarantinedRegions: outcome === 'FAIL' ? regions : [], references:experiment ? references.map(r=>r.scope ? r : scopeReference(r)) : references, notes, evidence, issues, ...extra });
+  const finish = (outcome, extra = {}) => ({ outcome, regions: outcome === 'FAIL' ? [] : regions, quarantinedRegions: outcome === 'FAIL' ? regions : [], references:e01 ? references.map(r=>r.scope ? r : scopeReference(r)) : references, notes, evidence, issues, ...extra });
   const raw = source.rawDecodedText.replace(/\0+$/u, '');
   if (Buffer.byteLength(source.rawDecodedText, 'utf8') > 2 * 1024 ** 2) { issue('RECORD_TOO_LARGE'); return finish('FAIL'); }
   if (!raw.trim() || raw.trim() === 'None') { issue('SOURCE_EMPTY_RECORD'); return finish('FAIL'); }
@@ -51,6 +52,7 @@ export function extract(source, { experiment } = {}) {
     const createEntry = (word, componentOrder, sourceRange) => ({ entryKey: entryKey(source.sourceOrdinal, region, componentOrder), headword: word, lemmaKey: sourceHead(word).key, sectionOrder: region, componentOrder, parentEntryKey: componentOrder ? entryKey(source.sourceOrdinal, region, 0) : null, phonetics: componentOrder ? [] : phonetics, sourceRange, senses: [] });
     const main = createEntry(headword, 0, range(root)); const entries = [main]; let nextComponent = 1;
     const majors = nodes(root, n => has(n, 'collinsMajorTrans'));
+    let ownershipBlocked=false;
     for (const [majorOrder, major] of majors.entries()) {
       const paragraphs = nodes(major, n => n.tagName === 'p');
       if (!paragraphs.length) { issue('MEANING_BOUNDARY_UNKNOWN', region, 'zh', range(major)); continue; }
@@ -66,26 +68,33 @@ export function extract(source, { experiment } = {}) {
         const omitMetadata = n => n === posNode || has(n, 'additional');
         const children = p.childNodes ?? [];
         // Position comparison also works with an inline wrapper around POS.
-        const before = posNode ? compact(children.filter(n => (range(n)?.endOffset ?? Infinity) <= range(posNode)?.startOffset).map(n => text(n, omitMetadata)).join('')) : '';
+        let before = posNode ? compact(children.filter(n => (range(n)?.endOffset ?? Infinity) <= range(posNode)?.startOffset).map(n => text(n, omitMetadata)).join('')) : '';
         let body = compact(text(p, omitMetadata));
+        let bodyEvidence;
+        if(e02){bodyEvidence=textEvidence(p,omitMetadata);if(posNode)before=aroundNode(p,posNode,n=>has(n,'additional')&&n!==posNode).before.value;}
         if (before) {
           const subhead = sourceHead(before);
-          if (!subhead.key || before.toLowerCase() === headword.toLowerCase()) {
+          if (!subhead.key || (!e02 && before.toLowerCase() === headword.toLowerCase())) {
+            if(e02)ownershipBlocked=true;
             issue('SUBENTRY_STRUCTURE_UNKNOWN', region, 'headword', range(p)); continue;
           }
-          current = createEntry(before, nextComponent++, range(p)); entries.push(current);
-          body = compact(body.slice(before.length));
+          if(e02&&before.toLowerCase()===headword.toLowerCase())current=main;
+          else {current = createEntry(before, nextComponent++, range(p)); entries.push(current);}
+          if(e02){ownershipBlocked=false;bodyEvidence=aroundNode(p,posNode,n=>has(n,'additional')&&n!==posNode).after;body=bodyEvidence.value;}
+          else body = compact(body.slice(before.length));
         }
+        if(e02&&ownershipBlocked){issue('SUBENTRY_OWNER_UNRESOLVED',region,'headword',range(p));continue;}
         const pEvidence = { kind: 'PARAGRAPH', region, majorOrder, paragraphOrder, entryKey: current.entryKey, rawPos, labels, sourceRange: range(p) };
         evidence.push(pEvidence);
-        if (/\b(?:(?:plural|past tense|past participle|comparative|superlative|abbreviation) of|same as(?:\s+(?:a|an|the|to))*|compare)\s*\./iu.test(body)) { issue('SOURCE_TEXT_DEFECT', region, 'relation', range(p)); continue; }
+        if (/\b(?:(?:plural|past tense|past participle|comparative|superlative|abbreviation) of|same as(?:\s+(?:a|an|the|to))*|compare)\s*\./iu.test(body)
+          || e02 && /\b(?:negative form|present participle|plural form|past participle form) of\s*\./iu.test(body)) { issue('SOURCE_TEXT_DEFECT', region, 'relation', range(p)); continue; }
         const escapedHead = current.headword.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
         const explicitForm = body.match(new RegExp(`^(?:${escapedHead}\\s+(?:is|are)\\s+(?:the\\s+)?|(?:the|a)\\s+)?(plural|past tense|past participle|comparative|superlative) of\\s+([A-Za-z][A-Za-z'-]*)(?=[.;]|$|\\s+in (?:American|British) English[.;]|\\s+\\p{Script=Han})`, 'iu'));
         if (explicitForm) notes.push({ kind: 'EXPLICIT_INFLECTION', relation: explicitForm[1].toLowerCase(), target: explicitForm[2], region, componentOrder: current.componentOrder, sourceRange: range(p), ruleId: 'COL_EXPLICIT_ENGLISH_FORM', approvedMapping: false });
         const ref = reference(p, body);
         if (ref) {
           const r = { ...ref, region, componentOrder: current.componentOrder, root: false }; references.push(r);
-          if (experiment) {
+          if (e01) {
             const forms = current.componentOrder ? [] : nodes(root,n=>has(n,'pattern')).flatMap(n=>{
               const v=compact(text(n));return /^\(\s*[A-Za-z]+(?:[-'][A-Za-z]+)*(?:\s*,\s*[A-Za-z]+(?:[-'][A-Za-z]+)*)*\s*\)$/u.test(v) ? v.slice(1,-1).split(',').map(w=>w.trim()) : [];
             });
@@ -100,9 +109,13 @@ export function extract(source, { experiment } = {}) {
         if (!body && current !== main) { notes.push({ kind: 'DERIVATION_NOTE', headword: current.headword, rawPos, labels, region, componentOrder: current.componentOrder, sourceRange: range(p) }); continue; }
         if (!body) { issue('SENSE_MISSING', region, 'senses', range(p)); continue; }
         const marked = nodes(p, n => has(n, 'chn') || has(n, 'translation'));
-        const split = marked.length === 1 ? segment(compact(text(marked[0])), { localized: true }) : marked.length > 1 ? null : segment(body);
+        const split = marked.length === 1 ? segment(compact(text(marked[0])), { localized: true }) : marked.length > 1 ? null : e02 ? segmentE02(body,{headword:current.headword,targets:ref?.targets.map(t=>t.target)??[]}) : segment(body);
         if (!split) { issue('MEANING_BOUNDARY_UNKNOWN', region, 'zh', range(p)); continue; }
         if ([...split.zh].length > 10000) { issue('MEANING_TOO_LONG', region, 'zh', range(p)); continue; }
+        if(e02&&split.ruleId.startsWith('E02_')) {
+          evidence.push({kind:'E02_BOUNDARY',region,majorOrder,paragraphOrder,entryKey:current.entryKey,ruleId:split.ruleId,boundary:split.boundary,sourceRange:range(p),textEvidence:bodyEvidence});
+          if(/过去式|过去分词|现在分词|复数|比较级|最高级/u.test(split.zh))notes.push({kind:'E02_RELATION_ASSERTION',region,componentOrder:current.componentOrder,sourceRange:range(p),ruleId:split.ruleId,approvedMapping:false});
+        }
         const label = nodes(major, n => has(n, 'collinsOrder'))[0];
         current.senses.push({ pos: posOf(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
       }
@@ -113,7 +126,7 @@ export function extract(source, { experiment } = {}) {
       else issue('SENSE_MISSING', region, 'senses', range(root));
     }
     const usable = entries.filter(e => e.senses.length);
-    if (experiment) for (const ref of references.filter(r=>r.region===region&&!r.root)) {
+    if (e01) for (const ref of references.filter(r=>r.region===region&&!r.root)) {
       const pending=pendingScopes.get(ref);const hasSenses=!!pending?.owner.senses.length;
       Object.assign(ref,scopeReference(ref,{ownerHasSenses:hasSenses,navigation:pending?.navigation}));
       if (pending?.navigation && !hasSenses) issue('SENSE_MISSING',region,'senses',ref.sourceRange);
@@ -129,7 +142,7 @@ export function extract(source, { experiment } = {}) {
   }
   if (issues.length) return finish('FAIL', { parseErrors });
   if (!regions.length && references.length) {
-    for (const r of references) { r.root = true; if(experiment)Object.assign(r,scopeReference(r,{root:true})); if(r.conflict && !issues.some(i=>i.issueCode==='REFERENCE_DISPLAY_CONFLICT')) issue('REFERENCE_DISPLAY_CONFLICT',r.region,'relation',r.sourceRange); }
+    for (const r of references) { r.root = true; if(e01)Object.assign(r,scopeReference(r,{root:true})); if(r.conflict && !issues.some(i=>i.issueCode==='REFERENCE_DISPLAY_CONFLICT')) issue('REFERENCE_DISPLAY_CONFLICT',r.region,'relation',r.sourceRange); }
     if(issues.length) return finish('FAIL', { parseErrors });
     return finish('ALIAS', { parseErrors });
   }

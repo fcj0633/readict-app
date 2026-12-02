@@ -47,7 +47,7 @@ export function failureStages(local, final, bundle, present) {
     if (c === 'HEADWORD_UNSUPPORTED') stages.add('HEAD_UNSUPPORTED');
     if (c === 'MEANING_BOUNDARY_UNKNOWN') stages.add('BOUNDARY_REJECTED');
     if (/^(REFERENCE|INFLECTION)_/u.test(c)) stages.add('REFERENCE_BLOCKED');
-    if (c === 'SUBENTRY_STRUCTURE_UNKNOWN') stages.add('SUBENTRY_REJECTED');
+    if (['SUBENTRY_STRUCTURE_UNKNOWN','SUBENTRY_OWNER_UNRESOLVED'].includes(c)) stages.add('SUBENTRY_REJECTED');
   }
   if (bundle && !bundle.entryIds.length) stages.add('BUNDLE_ABSENT');
   return [...stages];
@@ -137,7 +137,7 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
   const bundleMatches = new Map([...wanted].map(k => [k, { entryIds: [], formCount: 0, senseCount: 0 }]));
   if (bundle) {
     const manifest = JSON.parse(await readFile(join(bundle, 'manifest.json'), 'utf8'));
-    if ((manifest.rulesVersion !== rulesVersion && !(experiment==='e01'&&manifest.rulesVersion==='col-extract-r4')) || manifest.source?.mdxSha256 !== before.sha256) throw new Error('BUNDLE_SOURCE_RULES_MISMATCH');
+    if ((manifest.rulesVersion !== rulesVersion && !(experiment&&manifest.rulesVersion==='col-extract-r4')) || manifest.source?.mdxSha256 !== before.sha256) throw new Error('BUNDLE_SOURCE_RULES_MISMATCH');
     for await (const e of rows(join(bundle, 'entries.jsonl'))) { const b = bundleMatches.get(e.lemmaKey); if (b) b.entryIds.push(e.entryId); }
     for await (const f of rows(join(bundle, 'forms.jsonl'))) { const b = bundleMatches.get(f.surfaceKey); if (b) { b.formCount++; b.entryIds.push(f.entryId); } }
     for (const b of bundleMatches.values()) b.entryIds = [...new Set(b.entryIds)];
