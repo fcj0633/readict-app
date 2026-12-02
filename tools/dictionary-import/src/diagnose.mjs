@@ -6,14 +6,16 @@ import { join } from 'node:path';
 import { ParserAdapter, fingerprint } from './parser-adapter.mjs';
 import { extract, rulesVersion } from './extract.mjs';
 import { literalKey, resolveReference } from './references.mjs';
-export const optionalReference = ref => ['SEE_ALSO', 'COMPARE'].includes(ref.kind) && !ref.root;
+import { experimentRules } from './experiment.mjs';
+export const optionalReference = ref => !ref.root && (ref.required === undefined ? ['SEE_ALSO', 'COMPARE'].includes(ref.kind) : ref.required === false);
 export const representativeWords = "book books read reads reading run runs ran running child children saw see seen went go better good best feet foot mice mouse thought think left leave lie lay lying set light well fast hard record present lead wind bank spring close open beautiful quickly the an can't mother-in-law colour".split(' ');
 function jsonLine(value) {
   const line = JSON.stringify(value) + '\n';
   if (Buffer.byteLength(line, 'utf8') > 512 * 1024) throw new Error('JSONL_LINE_BUDGET_EXCEEDED');
   return line;
 }
-export async function diagnose({ mdx, out }) {
+export async function diagnose({ mdx, out, experiment }) {
+  const rulesVersion = experimentRules(experiment);
   const started = performance.now(); const before = await fingerprint(mdx);
   await mkdir(out); await writeFile(join(out, '.partial'), 'diagnostic in progress\n', { flag: 'wx' });
   const stagePath = join(out, 'records.partial.jsonl'); const stage = await open(stagePath, 'wx');
@@ -21,7 +23,7 @@ export async function diagnose({ mdx, out }) {
   const watch = () => { peakRssBytes = Math.max(peakRssBytes, process.memoryUsage().rss); if (peakRssBytes > 1024 ** 3) throw new Error('RSS_BUDGET_EXCEEDED'); };
   try {
     for await (const record of parser.enumerate()) {
-      const result = extract(record);
+      const result = extract(record,{experiment});
       await stage.write(jsonLine({ sourceOrdinal: record.sourceOrdinal, indexKey: record.indexKey, sourceRecordHash: record.sourceRecordHash, result }));
       const redirects = result.outcome === 'ALIAS' ? result.references.filter(r => r.root).flatMap(r => r.targets.map(t => t.target)) : [];
       const row = { sourceOrdinal: record.sourceOrdinal, available: result.outcome === 'ENTRY', redirects, dependencies: [...result.references.filter(r => !optionalReference(r)).flatMap(r => r.targets.map(t => t.target)), ...result.notes.filter(n=>n.kind==='EXPLICIT_INFLECTION').map(n=>n.target)] };

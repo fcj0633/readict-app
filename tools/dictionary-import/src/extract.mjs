@@ -2,7 +2,8 @@ import { parse } from 'parse5';
 import { attr, compact, has, nodes, range, sourceHead, text } from './evidence.mjs';
 import { segment } from './segment.mjs';
 import { entryKey } from './identity.mjs';
-import { reference } from './references.mjs';
+import { reference, phraseNavigation, scopeReference } from './references.mjs';
+import { experimentRules } from './experiment.mjs';
 export { nodes, text } from './evidence.mjs';
 export const rulesVersion = 'col-extract-r4';
 export const posOf = raw => /^N(?:-|$)/u.test(raw) ? 'noun' : /^V(?:-|$)/u.test(raw) ? 'verb' : /^ADJ(?:-|$)/u.test(raw) ? 'adjective' : /^ADV(?:-|$)/u.test(raw) ? 'adverb' : ({ PRON: 'pronoun', PREP: 'preposition', CONJ: 'conjunction', DET: 'determiner', EXCLAM: 'interjection', INTERJ: 'interjection' })[raw] ?? 'unknown';
@@ -14,10 +15,12 @@ function labelKind(value) {
   if (/after|before|with|通常|常用|搭配/iu.test(value)) return 'GRAMMAR';
   return 'UNCLASSIFIED';
 }
-export function extract(source) {
+export function extract(source, { experiment } = {}) {
+  const rulesVersion = experimentRules(experiment);
+  const pendingScopes = new Map();
   const issues = []; const regions = []; const references = []; const notes = []; const evidence = [];
   const issue = (issueCode, region = null, field = null, sourceRange = null) => issues.push({ sourceOrdinal: source.sourceOrdinal, indexKey: source.indexKey, region, field, issueCode, severity: 'ERROR', rulesVersion, sourceRecordHash: source.sourceRecordHash, sourceRange, disposition: 'PENDING_REVIEW' });
-  const finish = (outcome, extra = {}) => ({ outcome, regions: outcome === 'FAIL' ? [] : regions, quarantinedRegions: outcome === 'FAIL' ? regions : [], references, notes, evidence, issues, ...extra });
+  const finish = (outcome, extra = {}) => ({ outcome, regions: outcome === 'FAIL' ? [] : regions, quarantinedRegions: outcome === 'FAIL' ? regions : [], references:experiment ? references.map(r=>r.scope ? r : scopeReference(r)) : references, notes, evidence, issues, ...extra });
   const raw = source.rawDecodedText.replace(/\0+$/u, '');
   if (Buffer.byteLength(source.rawDecodedText, 'utf8') > 2 * 1024 ** 2) { issue('RECORD_TOO_LARGE'); return finish('FAIL'); }
   if (!raw.trim() || raw.trim() === 'None') { issue('SOURCE_EMPTY_RECORD'); return finish('FAIL'); }
@@ -82,6 +85,12 @@ export function extract(source) {
         const ref = reference(p, body);
         if (ref) {
           const r = { ...ref, region, componentOrder: current.componentOrder, root: false }; references.push(r);
+          if (experiment) {
+            const forms = current.componentOrder ? [] : nodes(root,n=>has(n,'pattern')).flatMap(n=>{
+              const v=compact(text(n));return /^\(\s*[A-Za-z]+(?:[-'][A-Za-z]+)*(?:\s*,\s*[A-Za-z]+(?:[-'][A-Za-z]+)*)*\s*\)$/u.test(v) ? v.slice(1,-1).split(',').map(w=>w.trim()) : [];
+            });
+            pendingScopes.set(r,{owner:current,navigation:phraseNavigation(p,{major,root,headword:current.headword,forms})});
+          }
           if (ref.conflict && !['SEE_ALSO', 'COMPARE'].includes(ref.kind)) issue('REFERENCE_DISPLAY_CONFLICT', region, 'relation', ref.sourceRange);
           body = body.slice(0, ref.marker).trim();
           // A phrase label before an arrow is relation metadata, not a meaning.
@@ -104,6 +113,11 @@ export function extract(source) {
       else issue('SENSE_MISSING', region, 'senses', range(root));
     }
     const usable = entries.filter(e => e.senses.length);
+    if (experiment) for (const ref of references.filter(r=>r.region===region&&!r.root)) {
+      const pending=pendingScopes.get(ref);const hasSenses=!!pending?.owner.senses.length;
+      Object.assign(ref,scopeReference(ref,{ownerHasSenses:hasSenses,navigation:pending?.navigation}));
+      if (pending?.navigation && !hasSenses) issue('SENSE_MISSING',region,'senses',ref.sourceRange);
+    }
     if (!usable.length && !references.some(r => r.region === region) && !issues.some(i => i.region === region)) issue('SENSE_MISSING', region, 'senses', range(root));
     // Intro and explicit inflection tables remain evidence, never corrections.
     for (const n of nodes(root, n => has(n, 'collins-intro') || has(n, 'pattern'))) {
@@ -115,7 +129,7 @@ export function extract(source) {
   }
   if (issues.length) return finish('FAIL', { parseErrors });
   if (!regions.length && references.length) {
-    for (const r of references) { r.root = true; if(r.conflict && !issues.some(i=>i.issueCode==='REFERENCE_DISPLAY_CONFLICT')) issue('REFERENCE_DISPLAY_CONFLICT',r.region,'relation',r.sourceRange); }
+    for (const r of references) { r.root = true; if(experiment)Object.assign(r,scopeReference(r,{root:true})); if(r.conflict && !issues.some(i=>i.issueCode==='REFERENCE_DISPLAY_CONFLICT')) issue('REFERENCE_DISPLAY_CONFLICT',r.region,'relation',r.sourceRange); }
     if(issues.length) return finish('FAIL', { parseErrors });
     return finish('ALIAS', { parseErrors });
   }

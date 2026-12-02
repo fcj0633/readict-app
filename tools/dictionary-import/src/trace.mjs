@@ -10,6 +10,7 @@ import { literalKey, resolveReference } from './references.mjs';
 import { optionalReference } from './diagnose.mjs';
 import { normalize } from './normalize.mjs';
 import { rows } from './bundle.mjs';
+import { experimentRules } from './experiment.mjs';
 
 export function readWords(bytes) {
   if (bytes.length > 128 * 1024) throw new Error('WORDS_BYTES_BUDGET');
@@ -51,7 +52,8 @@ export function failureStages(local, final, bundle, present) {
   if (bundle && !bundle.entryIds.length) stages.add('BUNDLE_ABSENT');
   return [...stages];
 }
-export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, out }) {
+export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, out, experiment }) {
+  const rulesVersion = experimentRules(experiment);
   const started = performance.now(); const words = readWords(await readFile(wordsFile)); const wanted = new Set(words.map(key).filter(Boolean));
   const before = await fingerprint(mdx); await mkdir(out); await writeFile(join(out, '.partial'), 'trace incomplete\n', { flag: 'wx' }); await mkdir(join(out, 'sources'));
   const dispositions = new Map();
@@ -66,7 +68,7 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
   const watch = () => { peakRssBytes = Math.max(peakRssBytes, process.memoryUsage().rss); if (peakRssBytes > 1024 ** 3) throw new Error('RSS_BUDGET_EXCEEDED'); };
   let parser = new ParserAdapter(mdx);
   try { for await (const source of parser.enumerate()) {
-    const result = extract(source), dom = structure(source.rawDecodedText); inc(counts.localOutcomes, result.outcome); counts.sourceTotal++;
+    const result = extract(source,{experiment}), dom = structure(source.rawDecodedText); inc(counts.localOutcomes, result.outcome); counts.sourceTotal++;
     const heads = [...result.regions, ...result.quarantinedRegions].map(e => e.headword);
     const evidenceHeads = result.evidence.filter(e => e.kind === 'HEADWORD').map(e => e.value);
     const searchable = [source.indexKey, ...heads, ...evidenceHeads, ...dom.paragraphs.map(p=>p.headPrefix), ...result.notes.filter(n => n.kind === 'EXPLICIT_INFLECTION').map(n => n.target)];
@@ -122,7 +124,11 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
   for (const ordinal of [...new Set([...matched.values()].flat())]) visit(ordinal);
   const evidence = new Map(); parser = new ParserAdapter(mdx);
   try { for await (const source of parser.enumerate()) if (chosen.has(source.sourceOrdinal)) {
-    const local = extract(source), dom = structure(source.rawDecodedText);
+    const local = extract(source,{experiment}), dom = structure(source.rawDecodedText);
+    if(experiment){
+      for(const ref of local.references){ref.resolutions=ref.targets.map(t=>({target:t.target,results:resolveReference(t.target,index,ref.root?7:8)}));const failed=ref.resolutions.some(x=>x.results.some(r=>r.status!=='TARGET_PRESENT'));ref.diagnosticRole=!failed?'RESOLVED':optionalReference(ref)?ref.scope==='PHRASE_NAVIGATION'?'NAVIGATION_ONLY_WARNING':'OPTIONAL_REFERENCE_WARNING':'REQUIRED_REFERENCE_BLOCKED';}
+      for(const note of local.notes.filter(n=>n.kind==='EXPLICIT_INFLECTION')){note.scope='INFLECTION';note.required=true;note.resolutions=resolveReference(note.target,index);}
+    }
     const value = { ...source, local, dom, final: dispositions.get(source.sourceOrdinal) ?? null, dependencies: dependencyEdges.filter(e => e.sourceOrdinal === source.sourceOrdinal) };
     await writeFile(join(out, 'sources', `${source.sourceOrdinal}.html`), source.rawDecodedText, { flag: 'wx' });
     const { rawDecodedText, ...details } = value; await writeFile(join(out, 'sources', `${source.sourceOrdinal}.json`), JSON.stringify(details), { flag: 'wx' });
@@ -131,7 +137,7 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
   const bundleMatches = new Map([...wanted].map(k => [k, { entryIds: [], formCount: 0, senseCount: 0 }]));
   if (bundle) {
     const manifest = JSON.parse(await readFile(join(bundle, 'manifest.json'), 'utf8'));
-    if (manifest.rulesVersion !== rulesVersion || manifest.source?.mdxSha256 !== before.sha256) throw new Error('BUNDLE_SOURCE_RULES_MISMATCH');
+    if ((manifest.rulesVersion !== rulesVersion && !(experiment==='e01'&&manifest.rulesVersion==='col-extract-r4')) || manifest.source?.mdxSha256 !== before.sha256) throw new Error('BUNDLE_SOURCE_RULES_MISMATCH');
     for await (const e of rows(join(bundle, 'entries.jsonl'))) { const b = bundleMatches.get(e.lemmaKey); if (b) b.entryIds.push(e.entryId); }
     for await (const f of rows(join(bundle, 'forms.jsonl'))) { const b = bundleMatches.get(f.surfaceKey); if (b) { b.formCount++; b.entryIds.push(f.entryId); } }
     for (const b of bundleMatches.values()) b.entryIds = [...new Set(b.entryIds)];
@@ -141,10 +147,16 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
   const summaries = [];
   for (const [inputOrder, word] of words.entries()) {
     const normalizedKey = key(word), ordinals = matched.get(normalizedKey) ?? [], b = bundle ? bundleMatches.get(normalizedKey) ?? {entryIds:[],formCount:0,senseCount:0} : null;
-    const stages = new Set(); for (const o of ordinals) for (const s of failureStages(evidence.get(o)?.local, evidence.get(o)?.final, b, true)) stages.add(s);
-    if (!ordinals.length) stages.add('RAW_ABSENT'); if (b && !b.entryIds.length) stages.add('BUNDLE_ABSENT');
-    if (b && !b.entryIds.length && ordinals.some(o=>key(all[o].indexKey)===normalizedKey && dispositions.get(o)?.outcome==='ALIAS')) stages.add('MAPPING_LOST');
-    const summary = { inputOrder, word, normalizedKey, sourceOrdinals: ordinals, stages: [...stages], bundle: b ?? { status:'NOT_CHECKED' }, database: 'NOT_CHECKED', selection: 'NOT_CHECKED',
+    const stages = new Set(); for (const o of ordinals) {
+      const final=evidence.get(o)?.final;
+      // E01 successful dispositions can carry navigation warnings; those are
+      // evidence, not a required-reference failure stage.
+      const blockingFinal=experiment&&final&&final.outcome!=='FAIL'?{...final,issueCodes:[]}:final;
+      for (const s of failureStages(evidence.get(o)?.local, blockingFinal, experiment?null:b, true)) stages.add(s);
+    }
+    if (!ordinals.length) stages.add('RAW_ABSENT'); if (!experiment && b && !b.entryIds.length) stages.add('BUNDLE_ABSENT');
+    if (!experiment && b && !b.entryIds.length && ordinals.some(o=>key(all[o].indexKey)===normalizedKey && dispositions.get(o)?.outcome==='ALIAS')) stages.add('MAPPING_LOST');
+    const summary = { inputOrder, word, normalizedKey, sourceOrdinals: ordinals, stages: [...stages], bundle: b ? {...b,...(experiment?{comparisonOnly:true,rulesVersion:'col-extract-r4'}:{})} : { status:'NOT_CHECKED' }, database: 'NOT_CHECKED', selection: 'NOT_CHECKED',
       sources: ordinals.map(o => ({ sourceOrdinal: o, indexKey: all[o].indexKey, sourceRecordHash: all[o].sourceRecordHash, localOutcome: all[o].localOutcome, finalOutcome: dispositions.get(o)?.outcome ?? 'NOT_CHECKED', finalIssueCodes: dispositions.get(o)?.issueCodes ?? [], localComponentCount: [...(evidence.get(o)?.local.regions ?? []), ...(evidence.get(o)?.local.quarantinedRegions ?? [])].length })) };
     if (Buffer.byteLength(JSON.stringify(summary)) > 2*1024*1024) throw new Error('TRACE_WORD_BUDGET'); summaries.push(summary);
   }
@@ -154,6 +166,6 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
   await writeFile(join(out, 'structure-signatures.json'), JSON.stringify({ counts, association:'SOURCE_ISSUE_X_PRESENT_DOM_SIGNATURE_NOT_PARAGRAPH_CAUSALITY', signatures: [...groups.values()].map(({keys,...g}) => ({...g,distinctKeys:keys.size,reviewStatus:'MACHINE_SELECTED_NOT_REVIEWED'})) }, null, 2));
   const dependencyJson=JSON.stringify(dependencyEdges,null,2);if(Buffer.byteLength(dependencyJson)>64*1024*1024)throw new Error('TRACE_REPORT_BUDGET');
   await writeFile(join(out, 'dependency-paths.json'), dependencyJson);
-  const result = { schema:'readict-col-trace-1', diagnosticOnly:true, source:before, rulesVersion, parserVersion, sourceTotal:all.length, iterations, evidenceSources:chosen.size, words:words.length, durationMs:Math.round(performance.now()-started), peakRssBytes, nodeVersion:process.version };
+  const result = { schema:'readict-col-trace-1', diagnosticOnly:true, ...(experiment ? { releaseEligible:false } : {}), source:before, rulesVersion, parserVersion, sourceTotal:all.length, iterations, evidenceSources:chosen.size, words:words.length, durationMs:Math.round(performance.now()-started), peakRssBytes, nodeVersion:process.version };
   await writeFile(join(out, 'complete.json'), JSON.stringify(result, null, 2)); await unlink(join(out,'.partial')); return result;
 }

@@ -1,5 +1,19 @@
 # COL 离线转换工具
 
+## E01 引用作用域实验（Q01-02）
+
+默认仍是 r4。仅 `diagnose`／`trace` 支持 `--experiment e01`，标记 `col-extract-r4-e01`；convert／validate 拒绝实验参数，不能发布或导入实验输出。示例：
+
+```powershell
+node --max-old-space-size=512 src/cli.mjs diagnose --experiment e01 --mdx <MDX> --out <全新实验目录>
+npm run trace -- --experiment e01 --mdx <MDX> --words-file <词表> --diagnostic <实验目录> --bundle <旧r4包> --out <全新追踪目录>
+npm run audit:mappings -- --diagnostic <r4或E01诊断目录> --out <全新映射审计目录>
+```
+
+E01只把有可靠DOM证据、且所属组件已有独立义项的短语导航从必要依赖中移出；保留链接分支、原文位置及警告。不确定的SEE仍为UNKNOWN且必需校验，不因kind=SEE便宣称其语义作用已确定。纯跳转／明确关系继续严格；整源隔离、分段、子词身份不变。实际scope、required、scopeRuleId及证据位于实验references；明确词形仍采用原EXPLICIT_INFLECTION说明，在实验trace中补充INFLECTION作用域及解析结果。
+
+trace将旧r4包标为comparisonOnly，成功记录的导航警告不显示为必要引用失败。映射审计复用正式转换的同一计算函数，但只输出诊断文件；targetComponentKey是源组件坐标，不是可导入entryId，不生成manifest。所有结果均为diagnosticOnly、releaseEligible=false，不能把离线覆盖投影当作活动数据库查询。全量HTML／释义和审计文件仍只留本机忽略目录。
+
 ## 缺词追踪（Q01-01，只读诊断）
 
 `npm run trace -- --mdx <MDX> --words-file <UTF-8词表> --diagnostic <r4诊断目录> --bundle <r4正式包> --out <全新目录>`。
@@ -42,3 +56,5 @@ npm run audio:validate -- --bundle <完成的音频包目录> --allow-local-subs
 `--allow-local-subset` 采用用户允许的本机可用录音子集。只允许有明确摘要与位置的源格式、PCM、信号或转码质量缺陷隔离；进程失败、超时、路径、完整性和计数错误仍阻断。不放宽每条录音门槛，映射不返回隔离资源。默认校验完整范围，LOCAL_MVP 包必须显式允许。技术可用、完整音源、人工试听和数据权利分别记录；本机技术可用不代表发布授权。
 
 包为 `readict-audio-bundle-1`，包含 manifest、assets、mappings、issues、quality、dispositions 与摘要寻址 media。临时 `.partial` 永远不可导入；成功后 checkpoint 保留在包外用于核查。两路有界 FFmpeg 进程，各次调用显式独立映射输入与输出，不拼接录音；每次调用30秒超时，失败回到单资源诊断。每条源和目标均解码检查信号、时长及格式。统一 `npm test` 同时执行文字与音频测试；合成媒体字节夹具只验证传输与身份，不作为实际播放或人工试听证据。
+
+映射审计的 `identity-warnings.json` 单列根部 SEE 跳转的身份风险：目标存在不等于 lemma 等价。警告不改变现有映射算法或候选数量；E01 新增映射仍需独立语义审核，不能据此发布或导入。

@@ -1,4 +1,4 @@
-import { attr, compact, nodes, range, text } from './evidence.mjs';
+import { attr, compact, nodes, range, text, has } from './evidence.mjs';
 export const literalKey = s => s.normalize('NFKC').toLowerCase();
 export function entryTarget(href) {
   if (typeof href !== 'string' || !href.startsWith('entry://')) return null;
@@ -27,6 +27,55 @@ export function reference(node, body = compact(text(node))) {
   if (!targets.length) targets.push({ target: match[2].trim(), display: match[2].trim(), sourceRange: range(node), evidenceType: 'EXPLICIT_TEXT' });
   const conflict = targets.some(t => t.evidenceType === 'ENTRY_HREF' && literalKey(t.target) !== literalKey(t.display));
   return { kind, targets, conflict, sourceRange: range(node), ruleId: 'COL_EXPLICIT_REFERENCE', marker };
+}
+// E01 DOM grammar; trace's broad text candidate detector is not used here.
+export function phraseNavigation(node, { major, root, headword, forms = [] }) {
+  if (node.parentNode !== major || !has(major, 'collinsMajorTrans')) return null;
+  let parent = node.parentNode;
+  while (parent && !has(parent, 'wt-container')) parent = parent.parentNode;
+  if (parent !== root) return null;
+  const pieces = []; let invalid = false;
+  const safeInline = n => n.nodeName === '#text' || ['b','strong','em','i','span'].includes(n.tagName)
+    && !has(n,'additional') && !attr(n,'title') && (n.childNodes??[]).every(safeInline);
+  const visit = n => {
+    if (n.nodeName === '#text') { pieces.push({ text: n.value }); return; }
+    if (n.tagName === 'a') {
+      const target = entryTarget(attr(n, 'href'));
+      if (!target || !(n.childNodes??[]).every(safeInline)) { invalid = true; return; }
+      pieces.push({ target, display: compact(text(n)), sourceRange: range(n) }); return;
+    }
+    if (n !== node && (!['b','strong','em','i','span'].includes(n.tagName) || has(n,'additional') || attr(n,'title'))) { invalid = true; return; }
+    for (const child of n.childNodes ?? []) visit(child);
+  };
+  visit(node);
+  const links = pieces.filter(p => p.target);
+  if (invalid || links.length !== 1 || literalKey(links[0].target) !== literalKey(links[0].display)) return null;
+  const at = pieces.indexOf(links[0]);
+  if (compact(pieces.slice(at + 1).map(p => p.text ?? '').join(''))) return null;
+  const prefix = compact(pieces.slice(0,at).map(p => p.text ?? '').join(''));
+  const marker = prefix.match(/^(.*?)\s*→\s*see\s*$/iu);
+  if (!marker) return null;
+  const words = marker[1].trim().split(/\s+/u);
+  if (words.length < 2 || words.some(w => !/^[A-Za-z]+(?:[-'’][A-Za-z]+)*$/u.test(w))) return null;
+  // Editorial relation statements can also be English-only paragraphs. Their
+  // grammar is evidence of necessary semantics, not an idiom navigation label.
+  if (/^(?:(?:a|an|the)\s+)?(?:another\s+(?:name|word|spelling)\s+for|(?:variant|alternative)\s+(?:name|word|spelling)\s+(?:for|of)|same\s+as|(?:plural|past\s+tense|past\s+participle|present\s+participle|comparative|superlative|abbreviation)\s+of)\b/iu.test(marker[1].trim())) return null;
+  const explicit = new Set([headword, ...forms].map(w => literalKey(w).replace(/’/gu,"'")));
+  const subjectAt=/^(?:a|an|the)$/iu.test(words[0])?1:0;
+  if(explicit.has(literalKey(words[subjectAt]??'').replace(/’/gu,"'"))&&/^(?:is|are|was|were|means|mean|denotes|denote|refers)$/iu.test(words[subjectAt+1]??''))return null;
+  const matchedForm = words.find(w=>explicit.has(literalKey(w).replace(/’/gu,"'")));
+  if (!matchedForm) return null;
+  return { ruleId:'E01_DOM_PHRASE_NAVIGATION', phraseRange:range(node), targetRange:links[0].sourceRange,
+    ownerHeadword:headword, matchedForm, target:links[0].target,
+    evidence:['DIRECT_MAJOR_PARAGRAPH','SINGLE_TERMINAL_ENTRY_LINK','MULTIWORD_ENGLISH_PREFIX','EXPLICIT_OWNER_FORM','NO_POS_OR_DEFINITION'] };
+}
+export function scopeReference(ref, { ownerHasSenses = false, navigation = null, root = ref.root } = {}) {
+  const scope = root ? 'ROOT_REDIRECT' : navigation && ownerHasSenses ? 'PHRASE_NAVIGATION'
+    : ['SEE_ALSO','COMPARE'].includes(ref.kind) && ownerHasSenses ? 'OPTIONAL_REFERENCE'
+    : ['SAME_AS','VARIANT'].includes(ref.kind) ? 'SENSE_REQUIRED_REFERENCE' : 'UNKNOWN';
+  return { ...ref, scope, required:!['PHRASE_NAVIGATION','OPTIONAL_REFERENCE'].includes(scope),
+    scopeRuleId:scope==='PHRASE_NAVIGATION' ? navigation.ruleId : 'E01_STRICT_REFERENCE_SCOPE',
+    scopeEvidence:{ ownerHasSenses, ...(navigation ? { navigation } : {}) } };
 }
 // Each key retains ALL physical records. Traversal is per branch, never a
 // dictionary object that overwrites homographs or duplicate source keys.
