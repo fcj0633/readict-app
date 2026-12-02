@@ -7,6 +7,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "trace": "node --max-old-space-size=512 src/cli.mjs trace",
     "test": "node --test test/*.test.mjs test/audio/*.test.mjs",
     "convert": "node --max-old-space-size=512 src/cli.mjs convert",
     "validate": "node src/cli.mjs validate",

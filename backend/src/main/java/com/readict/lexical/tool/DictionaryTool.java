@@ -18,6 +18,7 @@ public final class DictionaryTool {
     }
     public static void main(String[] args) {int code=run(args);if(code!=0)System.exit(code);}
     static int run(String[] args) {
+        if(args.length>0&&args[0].equals("query"))return DictionaryQuery.run(args);
         if(args.length>0&&args[0].startsWith("audio-"))return AudioTool.run(args);
         try {
             check(args.length>0,"USAGE_INVALID");String command=args[0];check(Set.of("validate","import","inspect","activate").contains(command),"USAGE_INVALID");Map<String,String> options=new HashMap<>();

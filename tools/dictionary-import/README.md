@@ -1,5 +1,14 @@
 # COL 离线转换工具
 
+## 缺词追踪（Q01-01，只读诊断）
+
+`npm run trace -- --mdx <MDX> --words-file <UTF-8词表> --diagnostic <r4诊断目录> --bundle <r4正式包> --out <全新目录>`。
+词表每行一词（最多1000词／128KiB），保留重复输入；diagnostic、bundle 可省略，缺少的层标 NOT_CHECKED。trace 完整扫描物理源、结构候选与词形表，保存各分支依赖、源位置、局部和最终处置、正式包命中及失败阶段。sources 中的 HTML／JSON 含商业词典原文，只能留忽略目录；trace-summary、structure-signatures、dependency-paths 也应审查脱敏后才归档。源码正式提取／采用规则不变。
+
+Java 工具新增只读命令：`java -jar <dictionary-tool.jar> query --words-file <词表> --spring.profiles.active=dev`（或 test）。复用受限本机配置，明确配置数据库账号；不加载 Flyway、导入器、Web、Session 或后台任务。Connector/J 将连接设为只读，查询事务验证 MySQL `@@transaction_read_only=1`，REPEATABLE READ 固定活动快照；只输出身份、计数和摘要，不输出释义。标准日志后 `QUERY_RESULT=` 行为 JSON 证据，退出0表示完成；未配置／连接失败退出4。查询前后活动指针变化也退出4，需重新诊断。不能用 import／activate 代替 query。
+
+固定50词与实际数据集变化应逐项比较。当前 Provider 比历史 r4 多输出 sourceOrdinal，query 同时输出 resultHash 和去除此新增字段的 legacyR4Hash，避免将 DTO 扩展误判为内容变化。trace 结构统计是候选而非质量批准：issue × signature 表示同源共现，不代表每个段落均引发该错误。详细执行与限制见设计仓库 Q01-01 报告。
+
 Node 24，ESM，js-mdict 6.0.6、parse5 8.0.0。当前规则 col-extract-r4，转换器 readict-col-converter-4。正式convert入口固定V8堆上限512MiB；直接运行CLI时同样使用 `node --max-old-space-size=512 src/cli.mjs convert ...`，RSS总预算仍为1GiB。运行前在本目录执行 `npm ci`；正式自建夹具测试入口为 `npm test`。
 
 ```powershell
