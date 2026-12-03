@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { ParserAdapter, fingerprint } from './parser-adapter.mjs';
 import { extract, rulesVersion } from './extract.mjs';
 import { literalKey, resolveReference } from './references.mjs';
-import { experimentRules } from './experiment.mjs';
+import { SharedIndex, edgeDecisions } from './shared-index.mjs';
+import { experimentRules, hasExperiment } from './experiment.mjs';
 export const optionalReference = ref => !ref.root && (ref.required === undefined ? ['SEE_ALSO', 'COMPARE'].includes(ref.kind) : ref.required === false);
 export const representativeWords = "book books read reads reading run runs ran running child children saw see seen went go better good best feet foot mice mouse thought think left leave lie lay lying set light well fast hard record present lead wind bank spring close open beautiful quickly the an can't mother-in-law colour".split(' ');
 function jsonLine(value) {
@@ -19,22 +20,26 @@ export async function diagnose({ mdx, out, experiment }) {
   const started = performance.now(); const before = await fingerprint(mdx);
   await mkdir(out); await writeFile(join(out, '.partial'), 'diagnostic in progress\n', { flag: 'wx' });
   const stagePath = join(out, 'records.partial.jsonl'); const stage = await open(stagePath, 'wx');
-  const index = new Map(); let peakRssBytes = 0; const parser = new ParserAdapter(mdx);
+  const e03=hasExperiment(experiment,'e03');
+  const index = e03 ? new SharedIndex() : new Map(); let peakRssBytes = 0; const parser = new ParserAdapter(mdx);
   const watch = () => { peakRssBytes = Math.max(peakRssBytes, process.memoryUsage().rss); if (peakRssBytes > 1024 ** 3) throw new Error('RSS_BUDGET_EXCEEDED'); };
   try {
     for await (const record of parser.enumerate()) {
       const result = extract(record,{experiment});
       await stage.write(jsonLine({ sourceOrdinal: record.sourceOrdinal, indexKey: record.indexKey, sourceRecordHash: record.sourceRecordHash, result }));
+      if(e03)index.add(record,result);else {
       const redirects = result.outcome === 'ALIAS' ? result.references.filter(r => r.root).flatMap(r => r.targets.map(t => t.target)) : [];
       const row = { sourceOrdinal: record.sourceOrdinal, available: result.outcome === 'ENTRY', redirects, dependencies: [...result.references.filter(r => !optionalReference(r)).flatMap(r => r.targets.map(t => t.target)), ...result.notes.filter(n=>n.kind==='EXPLICIT_INFLECTION').map(n=>n.target)] };
       const keys = new Set([literalKey(record.indexKey), ...result.evidence.filter(e => e.kind === 'HEADWORD').map(e => literalKey(e.value)), ...result.regions.map(e => literalKey(e.headword))]);
       for (const key of keys) { if (!index.has(key)) index.set(key, []); index.get(key).push(row); }
+      }
       watch();
     }
   } finally { parser.close(); await stage.close(); }
   if (JSON.stringify(before) !== JSON.stringify(await fingerprint(mdx))) throw new Error('SOURCE_CHANGED');
   // An otherwise readable target may itself reference a failed source. Reach a
   // monotone fixed point before describing any dependency as available.
+  if(e03)index.stabilize(watch);else {
   const indexedRows = new Set([...index.values()].flat());
   let changed;
   do {
@@ -42,14 +47,19 @@ export async function diagnose({ mdx, out, experiment }) {
     for (const row of indexedRows) if (row.available && row.dependencies.some(target => resolveReference(target, index).some(r => !['TARGET_PRESENT', 'OUT_OF_SCOPE_PHRASE'].includes(r.status)))) { row.available = false; changed = true; }
     watch();
   } while (changed);
+  }
   const names = ['dispositions', 'issues', 'candidates', 'quarantine', 'references', 'representative-review']; const files = new Map();
+  if(e03)names.push('edges','resolution-index');
   const counts = { sourceTotal: 0, sourceSucceeded: 0, sourceSkipped: 0, sourceFailed: 0, candidateEntryCount: 0, candidateSenseCount: 0, sourceAliased: 0, referenceCount: 0, derivationNoteCount: 0 };
   const errors = Object.create(null); const skipReasons = Object.create(null); const referenceStatuses = Object.create(null); const review = new Set(); const usableReview = new Set();
   try {
     for (const name of names) files.set(name, await open(join(out, name + '.jsonl'), 'wx'));
+    if(e03)for(const row of index.snapshot())await files.get('resolution-index').write(jsonLine(row));
     const lines = createInterface({ input: createReadStream(stagePath), crlfDelay: Infinity });
     for await (const line of lines) {
       const row = JSON.parse(line); const result = row.result;
+      let e03Blocked=false;
+      if(e03){const decision=edgeDecisions(row,result,index,rulesVersion);e03Blocked=decision.blocked;result.issues.push(...decision.issues);for(const edge of decision.edges){await files.get('edges').write(jsonLine(edge));for(const branch of edge.results)referenceStatuses[branch.status]=(referenceStatuses[branch.status]??0)+1;}}else {
       for (const ref of result.references) {
         if(ref.conflict && optionalReference(ref)) result.issues.push({sourceOrdinal:row.sourceOrdinal,indexKey:row.indexKey,region:ref.region,field:'relation',issueCode:'REFERENCE_DISPLAY_CONFLICT',severity:'WARNING',rulesVersion,sourceRecordHash:row.sourceRecordHash,sourceRange:ref.sourceRange,disposition:'PENDING_REVIEW'});
         ref.resolutions = ref.targets.map(t => ({ target: t.target, results: resolveReference(t.target, index, ref.root ? 7 : 8) }));
@@ -65,7 +75,8 @@ export async function diagnose({ mdx, out, experiment }) {
         const code='INFLECTION_'+r.status;
         if(!result.issues.some(i=>i.issueCode===code&&i.region===note.region)) result.issues.push({sourceOrdinal:row.sourceOrdinal,indexKey:row.indexKey,region:note.region,field:'relation',issueCode:code,severity:'ERROR',rulesVersion,sourceRecordHash:row.sourceRecordHash,sourceRange:note.sourceRange,disposition:'PENDING_REVIEW'});
       }
-      if (result.issues.some(i => i.severity === 'ERROR') && result.outcome !== 'FAIL') { result.quarantinedRegions = result.regions; result.regions = []; result.outcome = 'FAIL'; }
+      }
+      if ((e03Blocked || result.issues.some(i => i.severity === 'ERROR')) && result.outcome !== 'FAIL') { result.quarantinedRegions = result.regions; result.regions = []; result.outcome = 'FAIL'; }
       counts.sourceTotal++;
       if (result.outcome === 'FAIL') counts.sourceFailed++;
       else if (result.outcome === 'SKIP') { counts.sourceSkipped++; skipReasons[result.reason] = (skipReasons[result.reason] ?? 0) + 1; }

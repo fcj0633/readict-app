@@ -1,0 +1,64 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {SharedIndex,edgeDecisions,relationEdges} from '../src/shared-index.mjs';
+import {classifyIdentity} from '../src/lexical-identity.mjs';
+import {calculateFormsE03} from '../src/forms-e03.mjs';
+import {extract} from '../src/extract.mjs';import {experimentRules} from '../src/experiment.mjs';
+const range={startOffset:10,endOffset:20,unit:'UTF16_CODE_UNIT'};
+const entry=(o,head,pos=['verb'],sectionOrder=0)=>({entryKey:`s${o}:r${sectionOrder}:c0`,entryId:`s${o}:r${sectionOrder}:c0`,sourceOrdinal:o,sectionOrder,componentOrder:0,headword:head,senses:pos.map(pos=>({pos})),notes:[],references:[]});
+const source=(o,key)=>({sourceOrdinal:o,indexKey:key,sourceRecordHash:'fixture-'+o});
+const result=(es=[],refs=[],outcome='ENTRY')=>({outcome,regions:es,quarantinedRegions:[],references:refs,notes:[]});
+const ref=(target,required)=>({kind:required?'SEE':'SEE_ALSO',required,root:false,region:0,componentOrder:0,sourceRange:range,targets:[{target,sourceRange:range}]});
+for(const reverse of [false,true])test('mean structural collision preserves independent WARNING/ERROR '+reverse,()=>{
+ const index=new SharedIndex();const refs=[ref('optional',false),ref('necessary',true)];if(reverse)refs.reverse();
+ const r=result([entry(1,'fixture')],refs);index.add(source(1,'fixture'),r);index.stabilize();
+ const d=edgeDecisions(source(1,'fixture'),r,index,'e03');assert.equal(d.blocked,true);assert.deepEqual(d.issues.map(i=>i.severity).sort(),['ERROR','WARNING']);assert.equal(new Set(d.issues.map(i=>i.issueId)).size,2);assert.equal(index.sources.get(1).available,false);
+});
+test('duplicate targets and coordinates remain distinct edges',()=>{const r=result([], [ref('x',true),ref('x',true)]);const edges=relationEdges(source(2,'fixture'),r);assert.equal(new Set(edges.map(e=>e.edgeId)).size,2);assert.deepEqual(edges,relationEdges(source(2,'fixture'),r));});
+test('one reference with two targets gets two independent edges',()=>{const r=result([], [{...ref('x',true),targets:[{target:'x'},{target:'y'}]}]);assert.equal(new Set(relationEdges(source(1,'x'),r).map(e=>e.edgeId)).size,2);});
+test('resolved optional reference does not block definitions',()=>{const i=new SharedIndex(),r=result([entry(1,'own')],[ref('missing',false)]);i.add(source(1,'own'),r);i.stabilize();assert.equal(i.sources.get(1).available,true);assert.equal(edgeDecisions(source(1,'own'),r,i,'e03').blocked,false);});
+test('resolver selects actual components, all homographs retained, no subentry fanout',()=>{const i=new SharedIndex();const sub={...entry(1,'child'),entryKey:'s1:r0:c1',componentOrder:1};i.add(source(1,'root'),result([entry(1,'root'),sub,entry(1,'root',['noun'],1)]));assert.equal(i.resolve('root').length,2);assert.equal(i.resolve('child')[0].targetComponentKey,'s1:r0:c1');assert.equal(i.resolve('root',{pos:'verb'}).length,1);});
+test('mixed valid and quarantined physical branches remain visible',()=>{const i=new SharedIndex();i.add(source(1,'same'),result([entry(1,'same')]));i.add(source(2,'same'),{...result([] ,[],'FAIL'),quarantinedRegions:[entry(2,'same')]});assert.deepEqual(i.resolve('same').map(r=>r.status),['TARGET_PRESENT','TARGET_QUARANTINED']);});
+test('literal terminal punctuation is not query normalization',()=>{const i=new SharedIndex();i.add(source(1,'item'),result([entry(1,'item')]));assert.equal(i.resolve('item.')[0].status,'DANGLING');});
+test('same-form lexical definition is not pure redirect loop',()=>{const i=new SharedIndex();i.add(source(1,'same'),result([entry(1,'same')]));assert.equal(i.resolve('same')[0].status,'TARGET_PRESENT');i.add(source(2,'loop'),result([], [{...ref('loop',true),root:true}],'ALIAS'));assert.equal(i.resolve('loop')[0].status,'CYCLE');});
+test('required failure propagates transitively independent of issue statistics',()=>{const i=new SharedIndex();i.add(source(1,'one'),result([entry(1,'one')],[ref('two',true)]));i.add(source(2,'two'),result([entry(2,'two')],[ref('missing',true)]));i.stabilize();assert.equal(i.sources.get(1).available,false);});
+for(const kind of ['SEE','SAME_AS','VARIANT','REDIRECT'])test('bare label is not lexical identity '+kind,()=>assert.equal(classifyIdentity({surface:'compound-word',target:'word',kind,relationText:'→see word'}).identityProven,false));
+for(const [body,cat] of [['past tense of act','INFLECTION'],['present participle of act','INFLECTION'],['act的过去分词','INFLECTION'],['another spelling of act','SPELLING_VARIANT'],['contracted form of act','CONTRACTION'],['another name for act','SYNONYM'],['adverb derived from act','DERIVATION']])test('explicit grammatical evidence '+cat+' '+body,()=>assert.equal(classifyIdentity({surface:'acted',target:'act',relationText:body}).category,cat));
+test('source target mismatch does not prove inflection',()=>assert.equal(classifyIdentity({surface:'acted',target:'other',relationText:'past tense of act'}).identityProven,false));
+test('same-form evidence retained without self redirect',()=>assert.equal(classifyIdentity({surface:'act',target:'act',relationText:'past tense of act'}).category,'SAME_FORM_INFLECTION'));
+test('unknown derivation and contraction do not become inflections',()=>{for(const body of ['quickly refers to quick','short form of act'])assert.equal(classifyIdentity({surface:'other',target:'act',relationText:body}).identityProven,false);});
+const calc=es=>calculateFormsE03({entries:es,disposition:es.map(e=>({...source(e.sourceOrdinal,e.headword),outcome:'ENTRY'})),refs:[]});
+test('form table remains within region and owner, not all same-source POS',()=>{const v=entry(1,'act',['verb']),n=entry(1,'act',['noun'],1);v.notes=[{kind:'EXPLICIT_FORM_TABLE',region:0,raw:'(acted, acting)',sourceRange:range}];n.notes=v.notes;const r=calc([v,n]);assert.equal(r.forms.length,2);assert.ok(r.forms.every(f=>f.entryId===v.entryId));});
+test('mixed-POS or unknown-POS component is pending, no unsafe mapping',()=>{for(const pos of [['verb','noun'],['unknown'],['verb','unknown']]){const e=entry(1,'act',pos);e.notes=[{kind:'EXPLICIT_FORM_TABLE',region:0,raw:'(acted)',sourceRange:range}];const r=calc([e]);assert.equal(r.forms.length,0);assert.equal(r.ledger[0].reason,'POS_SCOPE_CONTRACT_PENDING');}});
+test('two legitimate inflection prototypes both survive',()=>{const es=[entry(1,'prototype-a'),entry(2,'prototype-b')];for(const e of es)e.notes=[{kind:'EXPLICIT_FORM_TABLE',region:0,raw:'(shared)',sourceRange:range}];assert.equal(calc(es).forms.length,2);});
+test('same literal form table evidence is not discarded or mapped to itself',()=>{const e=entry(1,'same');e.notes=[{kind:'EXPLICIT_FORM_TABLE',region:0,raw:'(same)',sourceRange:range}];const r=calc([e]);assert.equal(r.forms.length,0);assert.equal(r.ledger[0].outcome,'EVIDENCE_ONLY');});
+test('experiment modes explicit, extractor old results unchanged',()=>{assert.equal(experimentRules('e03'),'col-extract-r4-e03');assert.equal(experimentRules('e01-e02-e03'),'col-extract-r4-e01-e02-e03');assert.throws(()=>experimentRules('e02-e03'));const s={...source(0,'fixture'),rawDecodedText:'<div class="wt-container"><h4><span class="title">fixture</span></h4><div class="collinsMajorTrans"><p><span title="p">V</span>自建释义</p></div></div>'};assert.equal(extract(s,{experiment:'e03'}).outcome,'ENTRY');});
+test('snapshot gives identical resolution to diagnostic and mapping audit',()=>{const i=new SharedIndex();i.add(source(1,'head'),result([entry(1,'head')],[ref('gone',false)]));const j=SharedIndex.restore([...i.snapshot()]);assert.deepEqual(i.resolve('head'),j.resolve('head'));assert.deepEqual(i.resolve('gone'),j.resolve('gone'));});
+test('required unsupported phrase fails while optional phrase is warning only',()=>{for(const required of [true,false]){const i=new SharedIndex(),r=result([entry(1,'own')],[ref('two words',required)]);i.add(source(1,'own'),r);i.stabilize();assert.equal(i.sources.get(1).available,!required);assert.equal(edgeDecisions(source(1,'own'),r,i,'e03').blocked,required);}});
+test('conflicting alias cannot be traversed as a valid target',()=>{const i=new SharedIndex();i.add(source(1,'target'),result([entry(1,'target')]));i.add(source(2,'alias'),result([],[{...ref('target',true),conflict:true,root:true}],'ALIAS'));assert.equal(i.resolve('alias')[0].status,'DISPLAY_CONFLICT');});
+import {describeSense} from '../src/lexical-identity.mjs';
+test('real structural self-form statement is evidence only',()=>{const d=describeSense('sample的过去式及过去分词 → the past tense and past participle of sample','sample');assert.equal(d.category,'SAME_FORM_INFLECTION');assert.equal(d.kind,'RELATION_STATEMENT');});
+test('English/Chinese tense contradiction is left as source evidence, never repaired',()=>{const d=describeSense('Changed is the past participle of change. (change)的过去式','changed');assert.equal(d.sourceConflict,true);assert.equal(d.identityProven,false);});
+test('spoken contraction is classified without granting identity or inventing target',()=>{const d=describeSense('Short is the usual spoken form of "long." (long)的常用口语形式','short');assert.equal(d.category,'CONTRACTION');assert.equal(d.identityProven,false);assert.equal(describeSense('Cannot is the negative form of . (can)的否定式','cannot').kind,'INDEPENDENT_CONTENT');});
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';import {fileURLToPath} from 'node:url';
+import {makeMdx} from './mdx-fixture.mjs';import {diagnose} from '../src/diagnose.mjs';import {auditMappings} from '../src/mapping-audit.mjs';import {trace} from '../src/trace.mjs';
+test('actual mean-shape pipeline keeps legacy reproduction but E03 blocks hidden required error',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'readict-e03-'));
+ try{
+  const html='<div class="wt-container"><h4><span class="title">fixture</span></h4><div class="collinsMajorTrans"><p><span title="pos">V</span>自建释义</p><p>→see also <a href="entry://optional">optional</a></p><p>→see <a href="entry://necessary">necessary</a></p></div></div>';
+  const mdx=join(dir,'fixture.mdx');await writeFile(mdx,makeMdx([{key:'fixture',text:html}]));
+  const old=await diagnose({mdx,out:join(dir,'old')});const exp=await diagnose({mdx,out:join(dir,'new'),experiment:'e03'});
+  assert.equal(old.counts.sourceSucceeded,1);assert.equal(exp.counts.sourceFailed,1);assert.equal(exp.counts.candidateEntryCount,0);
+  const issues=(await readFile(join(dir,'new','issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);assert.ok(issues.some(i=>i.severity==='WARNING'));assert.ok(issues.some(i=>i.severity==='ERROR'));assert.ok(issues.every(i=>i.edgeId&&i.issueId));
+  const audit=await auditMappings({diagnostic:join(dir,'new'),out:join(dir,'mapping')});assert.equal(audit.formCount,0);assert.equal(audit.releaseEligible,false);
+  const words=join(dir,'words.txt');await writeFile(words,'fixture\n');await trace({mdx,out:join(dir,'trace'),diagnostic:join(dir,'new'),'words-file':words,experiment:'e03'});
+  const traced=JSON.parse(await readFile(join(dir,'trace','sources','0.json'),'utf8'));assert.equal(traced.local.requiredBlocked,true);
+ }finally{await rm(dir,{recursive:true});}
+});
+test('all formal publication commands reject both E03 modes',()=>{const cli=fileURLToPath(new URL('../src/cli.mjs',import.meta.url));for(const mode of ['e03','e01-e02-e03'])for(const command of ['convert','validate']){const r=spawnSync(process.execPath,[cli,command,'--experiment',mode],{encoding:'utf8'});assert.equal(r.status,2);assert.equal(r.stdout,'');}});
+test('owned form table maps duplicate physical components explicitly without canonical fanout',()=>{const a=entry(1,'root'),b=entry(2,'root');for(const e of [a,b])e.notes=[{kind:'EXPLICIT_FORM_TABLE',region:0,raw:'(roots)',sourceRange:range}];const r=calculateFormsE03({entries:[a,b],disposition:[{...source(1,'root'),outcome:'ENTRY'},{...source(2,'roots'),outcome:'ENTRY'}],refs:[]});assert.deepEqual(r.forms.map(f=>f.entryId),[a.entryId,b.entryId]);});
+test('proven inflection cannot cross an unproven intermediate redirect',()=>{
+ const base=entry(1,'base'),past=entry(2,'past');past.notes=[{kind:'EXPLICIT_INFLECTION',relation:'past tense',target:'middle',region:0,componentOrder:0,sourceRange:range,ruleId:'fixture'}];
+ const r=calculateFormsE03({entries:[base,past],disposition:[{...source(1,'base'),outcome:'ENTRY'},{...source(2,'past'),outcome:'ENTRY'},{...source(3,'middle'),outcome:'ALIAS'}],refs:[{...ref('base',true),root:true,sourceOrdinal:3,relationText:'→see base',ruleId:'fixture'}]});
+ assert.equal(r.forms.length,0);const blocked=r.ledger.find(d=>d.surface==='past');assert.equal(blocked.reason,'UNPROVEN_REDIRECT_IDENTITY_PATH');assert.equal(blocked.unprovenPath[0].sourceOrdinal,3);
+});

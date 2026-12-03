@@ -10,7 +10,8 @@ import { literalKey, resolveReference } from './references.mjs';
 import { optionalReference } from './diagnose.mjs';
 import { normalize } from './normalize.mjs';
 import { rows } from './bundle.mjs';
-import { experimentRules } from './experiment.mjs';
+import { SharedIndex,edgeDecisions } from './shared-index.mjs';
+import { experimentRules,hasExperiment } from './experiment.mjs';
 
 export function readWords(bytes) {
   if (bytes.length > 128 * 1024) throw new Error('WORDS_BYTES_BUDGET');
@@ -62,6 +63,7 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
     if (report.source.sha256 !== before.sha256 || report.rulesVersion !== rulesVersion) throw new Error('DIAGNOSTIC_SOURCE_VERSION_MISMATCH');
     for await (const row of rows(join(diagnostic, 'dispositions.jsonl'))) dispositions.set(row.sourceOrdinal, row);
   }
+  const e03=hasExperiment(experiment,'e03'),shared=e03?new SharedIndex():null;
   const index = new Map(), all = [], matched = new Map(), groups = new Map();
   const counts = { sourceTotal: 0, roots: 0, directParagraphs: 0, arrowLinkParagraphs: 0, phraseReferenceParagraphs: 0, phraseReferenceRecords: 0, seeAlsoParagraphs: 0, seeAlsoRecords: 0, englishParenHanParagraphs: 0, englishParenHanRecords: 0, patterns: 0, nonSimplePatterns: 0, nonSimplePatternRecords: 0, noRegionRecords: 0, failRecords: 0, localOutcomes: {} };
   let peakRssBytes = 0;
@@ -78,7 +80,7 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
     const row = { sourceOrdinal: source.sourceOrdinal, indexKey: source.indexKey, sourceRecordHash: source.sourceRecordHash, localOutcome: result.outcome,
       available: result.outcome === 'ENTRY', redirects: result.outcome === 'ALIAS' ? result.references.filter(r => r.root).flatMap(r => r.targets.map(t => t.target)) : [],
       dependencies: [...result.references.filter(r => !optionalReference(r)).flatMap(r => r.targets.map(t => t.target)), ...result.notes.filter(n => n.kind === 'EXPLICIT_INFLECTION').map(n => n.target)] };
-    all.push(row);
+    all.push(row);if(e03)shared.add(source,result);
     for (const k of new Set([source.indexKey, ...evidenceHeads, ...result.regions.map(r => r.headword)].map(literalKey))) { if (!index.has(k)) index.set(k, []); index.get(k).push(row); }
     for (const hit of hits) { if (!matched.has(hit)) matched.set(hit, []); matched.get(hit).push(source.sourceOrdinal); }
     counts.roots += dom.roots; counts.directParagraphs += dom.paragraphs.length; counts.patterns += dom.patterns.length;
@@ -105,7 +107,7 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
     watch();
   }} finally { parser.close(); }
   let changed, iterations = 0;
-  do { changed = false; iterations++; for (const row of all) if (row.available && row.dependencies.some(t => resolveReference(t, index).some(r => !['TARGET_PRESENT','OUT_OF_SCOPE_PHRASE'].includes(r.status)))) { row.available = false; changed = true; } watch(); } while (changed);
+  if(e03)iterations=shared.stabilize(watch);else do { changed = false; iterations++; for (const row of all) if (row.available && row.dependencies.some(t => resolveReference(t, index).some(r => !['TARGET_PRESENT','OUT_OF_SCOPE_PHRASE'].includes(r.status)))) { row.available = false; changed = true; } watch(); } while (changed);
   const chosen = new Set([...matched.values()].flat());
   // Include deterministic signature review samples and the full bounded dependency closure.
   for (const g of groups.values()) for (const s of g.samples) chosen.add(s.sourceOrdinal);
@@ -115,17 +117,17 @@ export async function trace({ mdx, 'words-file': wordsFile, diagnostic, bundle, 
     if (path.length >= 8 || path.includes(ordinal) || expanded.has(ordinal)) return;
     expanded.add(ordinal);
     for (const target of row.dependencies) {
-      const results = resolveReference(target, index);
+      const results = e03?shared.resolve(target):resolveReference(target, index);
       if (dependencyEdges.length >= 20000) throw new Error('TRACE_EDGE_BUDGET');
       dependencyEdges.push({ sourceOrdinal: ordinal, target, results });
-      for (const next of index.get(literalKey(target)) ?? []) { chosen.add(next.sourceOrdinal); visit(next.sourceOrdinal, [...path, ordinal]); }
+      for (const next of (e03?[...new Set(results.map(r=>r.sourceOrdinal).filter(o=>o!==undefined))].map(o=>all[o]):index.get(literalKey(target))??[])) { chosen.add(next.sourceOrdinal); visit(next.sourceOrdinal, [...path, ordinal]); }
     }
   }
   for (const ordinal of [...new Set([...matched.values()].flat())]) visit(ordinal);
   const evidence = new Map(); parser = new ParserAdapter(mdx);
   try { for await (const source of parser.enumerate()) if (chosen.has(source.sourceOrdinal)) {
     const local = extract(source,{experiment}), dom = structure(source.rawDecodedText);
-    if(experiment){
+    if(e03){const d=edgeDecisions(source,local,shared,rulesVersion);local.issues.push(...d.issues);local.edgeDecisions=d.edges;local.requiredBlocked=d.blocked;}else if(experiment){
       for(const ref of local.references){ref.resolutions=ref.targets.map(t=>({target:t.target,results:resolveReference(t.target,index,ref.root?7:8)}));const failed=ref.resolutions.some(x=>x.results.some(r=>r.status!=='TARGET_PRESENT'));ref.diagnosticRole=!failed?'RESOLVED':optionalReference(ref)?ref.scope==='PHRASE_NAVIGATION'?'NAVIGATION_ONLY_WARNING':'OPTIONAL_REFERENCE_WARNING':'REQUIRED_REFERENCE_BLOCKED';}
       for(const note of local.notes.filter(n=>n.kind==='EXPLICIT_INFLECTION')){note.scope='INFLECTION';note.required=true;note.resolutions=resolveReference(note.target,index);}
     }

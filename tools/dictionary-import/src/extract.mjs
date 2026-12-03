@@ -1,3 +1,4 @@
+import { describeSense } from './lexical-identity.mjs';
 import { parse } from 'parse5';
 import { attr, compact, has, nodes, range, sourceHead, text, textEvidence, aroundNode } from './evidence.mjs';
 import { segment, segmentE02 } from './segment.mjs';
@@ -84,14 +85,16 @@ export function extract(source, { experiment } = {}) {
           else body = compact(body.slice(before.length));
         }
         if(e02&&ownershipBlocked){issue('SUBENTRY_OWNER_UNRESOLVED',region,'headword',range(p));continue;}
+        const e03Identity=hasExperiment(experiment,'e03')?describeSense(body,current.headword):null;
         const pEvidence = { kind: 'PARAGRAPH', region, majorOrder, paragraphOrder, entryKey: current.entryKey, rawPos, labels, sourceRange: range(p) };
         evidence.push(pEvidence);
         if (/\b(?:(?:plural|past tense|past participle|comparative|superlative|abbreviation) of|same as(?:\s+(?:a|an|the|to))*|compare)\s*\./iu.test(body)
           || e02 && /\b(?:negative form|present participle|plural form|past participle form) of\s*\./iu.test(body)) { issue('SOURCE_TEXT_DEFECT', region, 'relation', range(p)); continue; }
         const escapedHead = current.headword.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
         const explicitForm = body.match(new RegExp(`^(?:${escapedHead}\\s+(?:is|are)\\s+(?:the\\s+)?|(?:the|a)\\s+)?(plural|past tense|past participle|comparative|superlative) of\\s+([A-Za-z][A-Za-z'-]*)(?=[.;]|$|\\s+in (?:American|British) English[.;]|\\s+\\p{Script=Han})`, 'iu'));
-        if (explicitForm) notes.push({ kind: 'EXPLICIT_INFLECTION', relation: explicitForm[1].toLowerCase(), target: explicitForm[2], region, componentOrder: current.componentOrder, sourceRange: range(p), ruleId: 'COL_EXPLICIT_ENGLISH_FORM', approvedMapping: false });
+        if (explicitForm) notes.push({ kind: 'EXPLICIT_INFLECTION', relation: explicitForm[1].toLowerCase(), target: explicitForm[2], region, componentOrder: current.componentOrder, sourceRange: range(p), ruleId: 'COL_EXPLICIT_ENGLISH_FORM', approvedMapping: false, ...(e03Identity?{identityEvidence:e03Identity}: {}) });
         const ref = reference(p, body);
+        if(ref && hasExperiment(experiment,'e03')) Object.assign(ref,{relationText:body,ownerHeadword:current.headword,ownerComponentKey:current.entryKey,relationPos:posOf(rawPos??'')});
         if (ref) {
           const r = { ...ref, region, componentOrder: current.componentOrder, root: false }; references.push(r);
           if (e01) {
@@ -117,12 +120,12 @@ export function extract(source, { experiment } = {}) {
           if(/过去式|过去分词|现在分词|复数|比较级|最高级/u.test(split.zh))notes.push({kind:'E02_RELATION_ASSERTION',region,componentOrder:current.componentOrder,sourceRange:range(p),ruleId:split.ruleId,approvedMapping:false});
         }
         const label = nodes(major, n => has(n, 'collinsOrder'))[0];
-        current.senses.push({ pos: posOf(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
+        current.senses.push({ ...(e03Identity?{experimentalIdentity:e03Identity}: {}), pos: posOf(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
       }
     }
     if (!majors.length) {
       const body = compact(text(root, n => n === header)); const ref = reference(root, body);
-      if (ref) { references.push({ ...ref, region, componentOrder: 0, root: true }); if (ref.conflict) issue('REFERENCE_DISPLAY_CONFLICT', region, 'relation', range(root)); }
+      if (ref) { references.push({ ...ref, region, componentOrder: 0, root: true, ...(hasExperiment(experiment,'e03')?{relationText:body,ownerHeadword:headword,ownerComponentKey:main.entryKey}: {}) }); if (ref.conflict) issue('REFERENCE_DISPLAY_CONFLICT', region, 'relation', range(root)); }
       else issue('SENSE_MISSING', region, 'senses', range(root));
     }
     const usable = entries.filter(e => e.senses.length);

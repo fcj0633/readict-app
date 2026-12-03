@@ -208,3 +208,10 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 `GET /api/v1/favorites` 兼容缺省/空 `q`，非空返回400；旧非搜索游标保持兼容。`POST /api/v1/translations` 新增 `kind=FAVORITE_EXAMPLE`，请求只包含固定语言及 `favoriteSource:{favoriteId,exampleId}`，不传书籍或正文；需要Session、CSRF和UUID幂等键。服务端从当前用户拥有的例句快照取原文，不要求原书仍存在，返回前复核归属。已有合法译文直接展示，新译文只即时显示，不自动保存到例句；不新增迁移或开启持久化。
 
 验证、真实页面截图、单次供应商外呼及材料缺口见[UX-U05实施记录](../readict-design/validation/implementation/ux-u05/2026-12-01/README.md)。最终视觉待用户评审；测试库音频未配置，不将错误分支检查描述为真实录音试听通过。
+
+
+### M02-Q01 E03 离线身份与映射实验
+
+`tools/dictionary-import` 新增 diagnose/trace 的 `--experiment e03` 和 `--experiment e01-e02-e03`；仅离线实验，convert/validate 拒绝。旧 r4/e01/e02/e01-e02 行为保持。完整执行和正式采用阻断见[Q01-04报告](../readict-design/validation/implementation/m02/coverage-q01-04-e03-2026-12-03/README.md)。
+
+诊断额外输出 edges.jsonl 和 resolution-index.jsonl；audit-mappings 使用同一组件索引，额外输出 decisions.jsonl、aliases.jsonl，分别报告解析、身份和映射采用。关系-only组件保留原始证据，不代表已批准独立lemma；待解决的词性/义项范围不能作为全组件映射发布。无正式包、数据库导入或收藏迁移。
