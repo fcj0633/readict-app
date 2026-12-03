@@ -66,3 +66,23 @@ npm run audio:validate -- --bundle <完成的音频包目录> --allow-local-subs
 包为 `readict-audio-bundle-1`，包含 manifest、assets、mappings、issues、quality、dispositions 与摘要寻址 media。临时 `.partial` 永远不可导入；成功后 checkpoint 保留在包外用于核查。两路有界 FFmpeg 进程，各次调用显式独立映射输入与输出，不拼接录音；每次调用30秒超时，失败回到单资源诊断。每条源和目标均解码检查信号、时长及格式。统一 `npm test` 同时执行文字与音频测试；合成媒体字节夹具只验证传输与身份，不作为实际播放或人工试听证据。
 
 映射审计的 `identity-warnings.json` 单列根部 SEE 跳转的身份风险：目标存在不等于 lemma 等价。警告不改变现有映射算法或候选数量；E01 新增映射仍需独立语义审核，不能据此发布或导入。
+
+## DEV1 身份与义项作用域诊断
+
+新增模式 `e01-e02-e03-scope`，规则版本 `col-extract-r5-identity-scope-1-dev1`。仅用于 diagnose、trace、audit-mappings 和离线 coverage；convert 不接受该模式。旧六种模式保持原行为。此模式保留原 Sense 序号，输出 INDEPENDENT、RELATION_ONLY、UNRESOLVED；未确定内容继续整源阻断，附加导航在必要引用固定点之前判定，不采用 PARTIAL_ENTRY。
+
+从仓库根目录运行（目录占位须替换为全新本机忽略目录）：
+
+```powershell
+node --max-old-space-size=512 tools/dictionary-import/src/cli.mjs diagnose --mdx <MDX> --experiment e01-e02-e03-scope --out <诊断目录>
+node --max-old-space-size=512 tools/dictionary-import/src/cli.mjs audit-mappings --diagnostic <诊断目录> --out <映射目录>
+node --max-old-space-size=512 tools/dictionary-import/src/cli.mjs coverage --evaluation-manifest <本机评估清单> --diagnostic <诊断目录> --mappings <映射目录> --out <覆盖目录>
+```
+
+诊断退出3是正常完成但不可发布；审计和覆盖成功退出0。所有结果固定 diagnosticOnly=true、releaseEligible=false；失败保留 `.partial`，不得用于后续投影。映射行使用目标 componentKey 和局部 pN Sense 键，包含显式非空 scope、claims 及 UTF16 源证据；ENTRY_ALL 也列出全部获证独立义项。不能证明的比较级、缩约及别名路径继续待定，同形关系仅留证据，不生成自重定向。审计逐条流式写 decisions.jsonl，拒绝摘要通过该文件复核，避免重复保留全量决策图。
+
+coverage 清单 schemaVersion 为 `readict-coverage-evaluation-1`，sampleSize 固定2000；corpora 至少3项，各项包含 corpusId、sourceSha256、index、indexSha256。index 路径相对清单，须为未修改 M03 `readict-text-index-1`／`epub-safe-v1`／`segment-rules-v1` 产物。失败材料用 status=FAILED、reason 和 sourceSha256 显式登记，不虚构分母。evaluationCatalog 及其 SHA256 指向预先冻结的来源证据类别对象（查询键到 LEMMA／FORM／SPELLING_VARIANT／CONTRACTION／MULTI_ROLE／UNRESOLVED），不得只以新规则采用集合定义分类。可选 baselines 数组各项指定 name、diagnostic、mappings，比较输入必须是同一 MDX。dev1 名称保留给当前投影。
+
+工具直接复用阅读器 wordAt 与 col-normalize-v1，校验块 UTF16 长度、文本哈希、索引哈希和字典输入前后指纹。在加载词典前按成功语料频次、UTF8 字节序冻结2000键；全语料 unique／weighted 结果仍覆盖全部查询键。结构命中、独立释义命中和关系说明可展示分别统计。allTokenUnits 包括可选英文词段及非空白的非词字符段；不是语言学分词准确率。正文、个人路径、索引与完整流水只留本机；提交频率键、摘要、源坐标、差异和报告。
+
+这不是正式 Node／Java 双校验或 Provider 实现。具体质量缺口及是否允许进入 DEV2，以设计仓库对应 DEV1 执行报告为准；增加命中或减少歧义不能代替语义审核。

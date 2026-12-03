@@ -1,4 +1,5 @@
 import { describeSense } from './lexical-identity.mjs';
+import {senseRole,appendedNavigation} from './scope-identity.mjs';
 import { parse } from 'parse5';
 import { attr, compact, has, nodes, range, sourceHead, text, textEvidence, aroundNode } from './evidence.mjs';
 import { segment, segmentE02 } from './segment.mjs';
@@ -18,7 +19,7 @@ function labelKind(value) {
 }
 export function extract(source, { experiment } = {}) {
   const rulesVersion = experimentRules(experiment);
-  const e01=hasExperiment(experiment,'e01'),e02=hasExperiment(experiment,'e02');
+  const e01=hasExperiment(experiment,'e01'),e02=hasExperiment(experiment,'e02'),scoped=hasExperiment(experiment,'scope');
   const pendingScopes = new Map();
   const issues = []; const regions = []; const references = []; const notes = []; const evidence = [];
   const issue = (issueCode, region = null, field = null, sourceRange = null) => issues.push({ sourceOrdinal: source.sourceOrdinal, indexKey: source.indexKey, region, field, issueCode, severity: 'ERROR', rulesVersion, sourceRecordHash: source.sourceRecordHash, sourceRange, disposition: 'PENDING_REVIEW' });
@@ -120,7 +121,10 @@ export function extract(source, { experiment } = {}) {
           if(/过去式|过去分词|现在分词|复数|比较级|最高级/u.test(split.zh))notes.push({kind:'E02_RELATION_ASSERTION',region,componentOrder:current.componentOrder,sourceRange:range(p),ruleId:split.ruleId,approvedMapping:false});
         }
         const label = nodes(major, n => has(n, 'collinsOrder'))[0];
-        current.senses.push({ ...(e03Identity?{experimentalIdentity:e03Identity}: {}), pos: posOf(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
+        const role=scoped?senseRole({body,zh:split.zh,pos:posOf(rawPos??''),rawPos,boundary:split.ruleId,headword:current.headword}):null;
+        if(scoped&&role.contentRole==='UNRESOLVED')issue('LEXICAL_ROLE_UNRESOLVED',region,'identity',range(p));
+        if(scoped&&ref&&appendedNavigation(ref,role,body))references.at(-1).appendedDefinition=true;
+        current.senses.push({ ...(e03Identity?{experimentalIdentity:e03Identity}: {}), ...(scoped?{contentRole:role.contentRole,identityEvidence:role,lexicalText:body}:{}),pos: posOf(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
       }
     }
     if (!majors.length) {
@@ -132,6 +136,7 @@ export function extract(source, { experiment } = {}) {
     if (e01) for (const ref of references.filter(r=>r.region===region&&!r.root)) {
       const pending=pendingScopes.get(ref);const hasSenses=!!pending?.owner.senses.length;
       Object.assign(ref,scopeReference(ref,{ownerHasSenses:hasSenses,navigation:pending?.navigation}));
+      if(scoped&&ref.appendedDefinition)Object.assign(ref,{scope:'APPENDED_NAVIGATION',required:false,scopeRuleId:'SCOPE_APPENDED_INDEPENDENT_DEFINITION'});
       if (pending?.navigation && !hasSenses) issue('SENSE_MISSING',region,'senses',ref.sourceRange);
     }
     if (!usable.length && !references.some(r => r.region === region) && !issues.some(i => i.region === region)) issue('SENSE_MISSING', region, 'senses', range(root));
@@ -141,6 +146,7 @@ export function extract(source, { experiment } = {}) {
       const candidates = [...value.matchAll(/\b(?:AM|also)\s+([A-Za-z][A-Za-z'-]*)/gu)].map(m => ({ surface: m[1], evidenceType: m[0].startsWith('AM') ? 'AM_VARIANT' : 'ALSO_VARIANT', approvedMapping: false }));
       notes.push({ kind: has(n, 'pattern') ? 'EXPLICIT_FORM_TABLE' : 'VARIANT_INTRO', region, raw: value, candidates, sourceRange: range(n) });
     }
+    if(scoped)for(const e of usable){const roles=new Set(e.senses.map(s=>s.contentRole));e.identityStatus=roles.size>1?'MIXED':roles.has('INDEPENDENT')?'INDEPENDENT':'RELATION_ONLY';}
     regions.push(...usable);
   }
   if (issues.length) return finish('FAIL', { parseErrors });

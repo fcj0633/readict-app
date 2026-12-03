@@ -5,6 +5,7 @@ import { convert, validate } from './bundle.mjs';
 import { diagnose } from './diagnose.mjs';
 import { trace } from './trace.mjs';
 import { auditMappings } from './mapping-audit.mjs';
+import {coverage} from './coverage.mjs';
 import { fingerprint, ParserAdapter, parserVersion, sha256 } from './parser-adapter.mjs';
 
 export async function inspect(values) {
@@ -35,11 +36,11 @@ export async function inspect(values) {
 }
 export async function main(args = process.argv.slice(2)) {
 try {
-  const { values, positionals } = parseArgs({ args, options: { experiment: { type: 'string' }, mdx: { type: 'string' }, mdd: { type: 'string' }, out: { type: 'string' }, bundle: { type: 'string' }, 'words-file': { type: 'string' }, diagnostic: { type: 'string' }, 'dataset-version': { type: 'string' }, 'allow-local-mvp': { type: 'boolean' } }, allowPositionals: true, strict: true });
+  const { values, positionals } = parseArgs({ args, options: { 'evaluation-manifest':{type:'string'},mappings:{type:'string'},experiment: { type: 'string' }, mdx: { type: 'string' }, mdd: { type: 'string' }, out: { type: 'string' }, bundle: { type: 'string' }, 'words-file': { type: 'string' }, diagnostic: { type: 'string' }, 'dataset-version': { type: 'string' }, 'allow-local-mvp': { type: 'boolean' } }, allowPositionals: true, strict: true });
   const command=positionals[0];
-  if (values.experiment !== undefined && (!['diagnose','trace'].includes(command) || !['e01','e02','e01-e02','e03','e01-e02-e03'].includes(values.experiment))) throw new Error('USAGE: experiment e01/e02/e01-e02 is diagnostic only');
-  if (positionals.length!==1 || !['inspect','diagnose','convert','validate','trace','audit-mappings'].includes(command) || (command==='validate' ? !values.bundle : command==='audit-mappings' ? !values.diagnostic : !values.mdx) || (['diagnose','convert','trace','audit-mappings'].includes(command) && !values.out) || (command==='trace' && !values['words-file'])) throw new Error('USAGE: inspect | diagnose | convert | validate | trace | audit-mappings');
-  const result = command==='audit-mappings' ? await auditMappings(values) : command==='trace' ? await trace(values) : command==='inspect' ? await inspect(values) : command==='diagnose' ? await diagnose(values) : command==='convert' ? await convert(values) : await validate(values);
+  if (values.experiment !== undefined && (!['diagnose','trace'].includes(command) || !['e01','e02','e01-e02','e03','e01-e02-e03','e01-e02-e03-scope'].includes(values.experiment))) throw new Error('USAGE: experiment is diagnostic only');
+  if (positionals.length!==1 || !['inspect','diagnose','convert','validate','trace','audit-mappings','coverage'].includes(command) || (command==='coverage'?!values['evaluation-manifest']||!values.diagnostic||!values.mappings:command==='validate' ? !values.bundle : command==='audit-mappings' ? !values.diagnostic : !values.mdx) || (['diagnose','convert','trace','audit-mappings','coverage'].includes(command) && !values.out) || (command==='trace' && !values['words-file'])) throw new Error('USAGE: inspect | diagnose | convert | validate | trace | audit-mappings | coverage');
+  const result = command==='coverage'?await coverage(values):command==='audit-mappings' ? await auditMappings(values) : command==='trace' ? await trace(values) : command==='inspect' ? await inspect(values) : command==='diagnose' ? await diagnose(values) : command==='convert' ? await convert(values) : await validate(values);
   console.log(JSON.stringify(result, null, 2));
   if (positionals[0] === 'diagnose') process.exitCode = 3;
 } catch (error) { const quality=/QUALITY|BUDGET|LOCAL_MVP_OPT_IN_REQUIRED/u.test(error.message); console.error(JSON.stringify({ code: quality ? 'QUALITY_REJECTED' : error.message.startsWith('USAGE:') ? 'INPUT_INVALID' : 'CONVERSION_FAILED', message: error.message })); process.exitCode = quality ? 3 : error.code?.startsWith('ERR_PARSE_ARGS') ? 2 : error instanceof TypeError ? 5 : 2; }
