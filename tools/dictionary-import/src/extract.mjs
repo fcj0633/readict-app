@@ -1,5 +1,8 @@
 import { describeSense } from './lexical-identity.mjs';
 import {senseRole,appendedNavigation} from './scope-identity.mjs';
+import {segmentR1,senseRoleR1,localizedRelation,gradeEvidence} from './identity-r1.mjs';
+import {createHash} from 'node:crypto';
+const sha256=value=>createHash('sha256').update(value).digest('hex');
 import { parse } from 'parse5';
 import { attr, compact, has, nodes, range, sourceHead, text, textEvidence, aroundNode } from './evidence.mjs';
 import { segment, segmentE02 } from './segment.mjs';
@@ -20,9 +23,10 @@ function labelKind(value) {
 export function extract(source, { experiment } = {}) {
   const rulesVersion = experimentRules(experiment);
   const e01=hasExperiment(experiment,'e01'),e02=hasExperiment(experiment,'e02'),scoped=hasExperiment(experiment,'scope');
+  const r1=hasExperiment(experiment,'r1'),posFor=raw=>r1&&raw==='AUX'?'verb':r1&&/^PRON(?:-|$)/u.test(raw)?'pronoun':posOf(raw);
   const pendingScopes = new Map();
   const issues = []; const regions = []; const references = []; const notes = []; const evidence = [];
-  const issue = (issueCode, region = null, field = null, sourceRange = null) => issues.push({ sourceOrdinal: source.sourceOrdinal, indexKey: source.indexKey, region, field, issueCode, severity: 'ERROR', rulesVersion, sourceRecordHash: source.sourceRecordHash, sourceRange, disposition: 'PENDING_REVIEW' });
+  const issue = (issueCode, region = null, field = null, sourceRange = null,extra={}) => issues.push({ sourceOrdinal: source.sourceOrdinal, indexKey: source.indexKey, region, field, issueCode, severity: 'ERROR', rulesVersion, sourceRecordHash: source.sourceRecordHash, sourceRange, disposition: 'PENDING_REVIEW',...(r1?extra:{}) });
   const finish = (outcome, extra = {}) => ({ outcome, regions: outcome === 'FAIL' ? [] : regions, quarantinedRegions: outcome === 'FAIL' ? regions : [], references:e01 ? references.map(r=>r.scope ? r : scopeReference(r)) : references, notes, evidence, issues, ...extra });
   const raw = source.rawDecodedText.replace(/\0+$/u, '');
   if (Buffer.byteLength(source.rawDecodedText, 'utf8') > 2 * 1024 ** 2) { issue('RECORD_TOO_LARGE'); return finish('FAIL'); }
@@ -89,13 +93,15 @@ export function extract(source, { experiment } = {}) {
         const e03Identity=hasExperiment(experiment,'e03')?describeSense(body,current.headword):null;
         const pEvidence = { kind: 'PARAGRAPH', region, majorOrder, paragraphOrder, entryKey: current.entryKey, rawPos, labels, sourceRange: range(p) };
         evidence.push(pEvidence);
-        if (/\b(?:(?:plural|past tense|past participle|comparative|superlative|abbreviation) of|same as(?:\s+(?:a|an|the|to))*|compare)\s*\./iu.test(body)
-          || e02 && /\b(?:negative form|present participle|plural form|past participle form) of\s*\./iu.test(body)) { issue('SOURCE_TEXT_DEFECT', region, 'relation', range(p)); continue; }
+        const localized=r1?localizedRelation(body):null;
+        if (r1&&/\b(?:abbreviation|spelling|name|word|form|contraction|variant|short|comparative|superlative|tense|participle|plural) (?:for|of)(?:\s+(?:a|an|the))?(?:\s+verb)?\s*(?=[.,;:]|$)/iu.test(body)||/\b(?:(?:plural|past tense|past participle|comparative|superlative|abbreviation) of|same as(?:\s+(?:a|an|the|to))*|compare)\s*\./iu.test(body)
+          || e02 && /\b(?:negative form|present participle|plural form|past participle form) of\s*\./iu.test(body)) { issue('SOURCE_TEXT_DEFECT', region, 'relation', range(p),localized?{severity:'WARNING',repairEvidence:'R1_LOCALIZED_ASSERTION_REQUIRES_TARGET_TABLE'}:{}); if(!localized)continue; }
+        if(localized)notes.push({kind:'EXPLICIT_INFLECTION',surface:current.headword,relation:localized.relation,target:localized.target,features:localized.features,requiresCrossEvidence:localized.requiresCrossEvidence,region,componentOrder:current.componentOrder,sourceRange:range(p),ruleId:localized.ruleId,approvedMapping:false});
         const escapedHead = current.headword.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
         const explicitForm = body.match(new RegExp(`^(?:${escapedHead}\\s+(?:is|are)\\s+(?:the\\s+)?|(?:the|a)\\s+)?(plural|past tense|past participle|comparative|superlative) of\\s+([A-Za-z][A-Za-z'-]*)(?=[.;]|$|\\s+in (?:American|British) English[.;]|\\s+\\p{Script=Han})`, 'iu'));
         if (explicitForm) notes.push({ kind: 'EXPLICIT_INFLECTION', relation: explicitForm[1].toLowerCase(), target: explicitForm[2], region, componentOrder: current.componentOrder, sourceRange: range(p), ruleId: 'COL_EXPLICIT_ENGLISH_FORM', approvedMapping: false, ...(e03Identity?{identityEvidence:e03Identity}: {}) });
         const ref = reference(p, body);
-        if(ref && hasExperiment(experiment,'e03')) Object.assign(ref,{relationText:body,ownerHeadword:current.headword,ownerComponentKey:current.entryKey,relationPos:posOf(rawPos??'')});
+        if(ref && hasExperiment(experiment,'e03')) Object.assign(ref,{relationText:body,ownerHeadword:current.headword,ownerComponentKey:current.entryKey,relationPos:posFor(rawPos??'')});
         if (ref) {
           const r = { ...ref, region, componentOrder: current.componentOrder, root: false }; references.push(r);
           if (e01) {
@@ -113,7 +119,7 @@ export function extract(source, { experiment } = {}) {
         if (!body && current !== main) { notes.push({ kind: 'DERIVATION_NOTE', headword: current.headword, rawPos, labels, region, componentOrder: current.componentOrder, sourceRange: range(p) }); continue; }
         if (!body) { issue('SENSE_MISSING', region, 'senses', range(p)); continue; }
         const marked = nodes(p, n => has(n, 'chn') || has(n, 'translation'));
-        const split = marked.length === 1 ? segment(compact(text(marked[0])), { localized: true }) : marked.length > 1 ? null : e02 ? segmentE02(body,{headword:current.headword,targets:ref?.targets.map(t=>t.target)??[]}) : segment(body);
+        const split = marked.length === 1 ? segment(compact(text(marked[0])), { localized: true }) : marked.length > 1 ? null : r1?segmentR1(body,{rawPos,headword:current.headword,targets:ref?.targets.map(t=>t.target)??[]}):e02 ? segmentE02(body,{headword:current.headword,targets:ref?.targets.map(t=>t.target)??[]}) : segment(body);
         if (!split) { issue('MEANING_BOUNDARY_UNKNOWN', region, 'zh', range(p)); continue; }
         if ([...split.zh].length > 10000) { issue('MEANING_TOO_LONG', region, 'zh', range(p)); continue; }
         if(e02&&split.ruleId.startsWith('E02_')) {
@@ -121,10 +127,11 @@ export function extract(source, { experiment } = {}) {
           if(/过去式|过去分词|现在分词|复数|比较级|最高级/u.test(split.zh))notes.push({kind:'E02_RELATION_ASSERTION',region,componentOrder:current.componentOrder,sourceRange:range(p),ruleId:split.ruleId,approvedMapping:false});
         }
         const label = nodes(major, n => has(n, 'collinsOrder'))[0];
-        const role=scoped?senseRole({body,zh:split.zh,pos:posOf(rawPos??''),rawPos,boundary:split.ruleId,headword:current.headword}):null;
+        const roleArgs={body,zh:split.zh,pos:posFor(rawPos??''),rawPos,boundary:split.ruleId,headword:current.headword};
+        const role=scoped?(r1?senseRoleR1(roleArgs,split):senseRole(roleArgs)):null;
         if(scoped&&role.contentRole==='UNRESOLVED')issue('LEXICAL_ROLE_UNRESOLVED',region,'identity',range(p));
         if(scoped&&ref&&appendedNavigation(ref,role,body))references.at(-1).appendedDefinition=true;
-        current.senses.push({ ...(e03Identity?{experimentalIdentity:e03Identity}: {}), ...(scoped?{contentRole:role.contentRole,identityEvidence:role,lexicalText:body}:{}),pos: posOf(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
+        current.senses.push({ ...(e03Identity?{experimentalIdentity:e03Identity}: {}), ...(scoped?{contentRole:role.contentRole,identityEvidence:role,lexicalText:body}:{}),...(r1?{paragraphHash:sha256(raw.slice(range(p).startOffset,range(p).endOffset)),gradeEvidence:['adjective','adverb'].includes(posFor(rawPos??''))?gradeEvidence(major,current.headword,p):[]}:{}),pos: posFor(rawPos ?? ''), rawPos, zh: split.zh, providerOrder: current.senses.length, sourceLabel: label ? compact(text(label)) : null, labels, sourceRange: range(p), boundaryEvidence: { ruleId: marked.length ? 'EXPLICIT_TRANSLATION_NODE' : split.ruleId, bodyCharacterOffset: split.boundary, offsetBasis: 'DECODED_COMPACT_BODY', sourceRange: marked.length ? range(marked[0]) : range(p) } });
       }
     }
     if (!majors.length) {
@@ -132,6 +139,7 @@ export function extract(source, { experiment } = {}) {
       if (ref) { references.push({ ...ref, region, componentOrder: 0, root: true, ...(hasExperiment(experiment,'e03')?{relationText:body,ownerHeadword:headword,ownerComponentKey:main.entryKey}: {}) }); if (ref.conflict) issue('REFERENCE_DISPLAY_CONFLICT', region, 'relation', range(root)); }
       else issue('SENSE_MISSING', region, 'senses', range(root));
     }
+    if(r1)for(const entry of entries){const relation=notes.find(n=>n.kind==='EXPLICIT_INFLECTION'&&n.region===region&&(n.componentOrder??0)===entry.componentOrder&&n.target.toLowerCase()!==entry.headword.toLowerCase()&&!n.identityEvidence?.sourceConflict);if(relation)for(const s of entry.senses)if(s.contentRole==='INDEPENDENT'&&s.rawPos==='AUX'&&/^[A-Za-z][A-Za-z'’-]* is (?:sometimes |often )?used instead of\b/iu.test(s.lexicalText)){s.contentRole='RELATION_ONLY';s.identityEvidence={contentRole:'RELATION_ONLY',ruleId:'R1_INFLECTION_GRAMMAR_USAGE',relation:{category:'INFLECTION_USAGE_NOTE',target:relation.target},displayEligible:true};}}
     const usable = entries.filter(e => e.senses.length);
     if (e01) for (const ref of references.filter(r=>r.region===region&&!r.root)) {
       const pending=pendingScopes.get(ref);const hasSenses=!!pending?.owner.senses.length;
@@ -149,7 +157,7 @@ export function extract(source, { experiment } = {}) {
     if(scoped)for(const e of usable){const roles=new Set(e.senses.map(s=>s.contentRole));e.identityStatus=roles.size>1?'MIXED':roles.has('INDEPENDENT')?'INDEPENDENT':'RELATION_ONLY';}
     regions.push(...usable);
   }
-  if (issues.length) return finish('FAIL', { parseErrors });
+  if (r1?issues.some(i=>i.severity==='ERROR'):issues.length) return finish('FAIL', { parseErrors });
   if (!regions.length && references.length) {
     for (const r of references) { r.root = true; if(e01)Object.assign(r,scopeReference(r,{root:true})); if(r.conflict && !issues.some(i=>i.issueCode==='REFERENCE_DISPLAY_CONFLICT')) issue('REFERENCE_DISPLAY_CONFLICT',r.region,'relation',r.sourceRange); }
     if(issues.length) return finish('FAIL', { parseErrors });

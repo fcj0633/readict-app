@@ -86,3 +86,19 @@ coverage 清单 schemaVersion 为 `readict-coverage-evaluation-1`，sampleSize �
 工具直接复用阅读器 wordAt 与 col-normalize-v1，校验块 UTF16 长度、文本哈希、索引哈希和字典输入前后指纹。在加载词典前按成功语料频次、UTF8 字节序冻结2000键；全语料 unique／weighted 结果仍覆盖全部查询键。结构命中、独立释义命中和关系说明可展示分别统计。allTokenUnits 包括可选英文词段及非空白的非词字符段；不是语言学分词准确率。正文、个人路径、索引与完整流水只留本机；提交频率键、摘要、源坐标、差异和报告。
 
 这不是正式 Node／Java 双校验或 Provider 实现。具体质量缺口及是否允许进入 DEV2，以设计仓库对应 DEV1 执行报告为准；增加命中或减少歧义不能代替语义审核。
+
+## DEV1-R1 完整记录与严格局部诊断
+
+新增 `--experiment e01-e02-e03-scope-r1`（`col-extract-r5-identity-scope-2-dev1-r1`）和 `e01-e02-e03-scope-r1-partial`（独立 `-partial` 版本）。沿用上面的 diagnose → audit-mappings → coverage 入口，各步使用全新目录、512MiB 堆；诊断正常退出3。旧六模式和原 DEV1 保留原输出。新模式仍只用于诊断，正式 convert/validate 不接受这些实验参数。
+
+R1 的目标交叉证据和局部依赖必须走完整诊断流水，CLI不支持用R1 trace替代此流程；旧trace入口及预算保持不变。
+
+R1 以完整句、结构括注、明确数字定义、词形关系与目标词形表交叉证据修复边界和角色。英文目标缺失的屈折说明必须保留源缺陷，并由完整中文关系与实际目标词形表共同支持；其他缺失展开继续隔离。比较级必须有归属明确的词形表及具体义项的分级、标量定义或该义项自己的程度用例，不能从其他段落借用例证。用例只提供定位证据，不输出用例正文。`THIRD_PERSON` 仅表示现在时第三人称单数；其他人称、数和时态限制保留原文及坐标，`SOURCE_LISTED_FORM` 不暗示第三人称或名词复数。
+
+映射决策增加本次尝试的 `validProofCount`、`newClaimCount`、`contribution`、`identityStatus` 和 `scopeStatus`；已有映射不能授权没有当前证明的尝试。`statistics.attemptStates` 区分 ACCEPTED/PENDING/EVIDENCE_ONLY；旧的 formPending 为全部未采用尝试，包含 EVIDENCE_ONLY，不能当作未确定身份数量。identity-warnings 与逐决策同源，身份与范围风险分别统计。
+
+局部实验保留完整模式全部 FAIL、错误与隔离记录，另输出 `partial-candidates.jsonl` 及 `partialProjection`。只投影身份、归属、中文边界和词性已证明的独立义项，保持完整解析中的组件键及 pN，不重新编号。源/区域/组件结构和未知归属继续阻断；没有获证目标义项范围的必要引用不能因目标完整可用而放行。当前必要边没有此类范围证明，相关组件继续隔离；不扩展为正式 PARTIAL_ENTRY。
+
+固定复测时，评估清单增加 `frozenFrequency`、`frozenFrequencySha256`，严格比较原2000键的顺序、频次及成功语料索引/源摘要。可用 `roleDiagnostic` 指定历史角色证据目录；历史缺角色时，只按相同源摘要、组件与段落范围、中文摘要和原始词性/标签对应，未匹配记 UNRESOLVED，禁止按 pN 转移角色。带角色的模式使用自己的证据。scope 查询按明确规则版本选择，未知版本拒绝，不按模式名称决定。coverage 额外输出固定50词投影，独立于阅读语料分母；三书和第四本失败材料均保留显式记录。
+
+R1 执行报告与逐键索引位于平级设计仓库 `validation/implementation/m02/coverage-q01-05a-dev1-r1/`。原文、EPUB、正文索引、完整诊断和流水仍只保存在本机忽略目录。
