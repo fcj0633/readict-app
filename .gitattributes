@@ -1,3 +1,7 @@
 # Synthetic dictionary bundle hashes require identical bytes on every platform.
 backend/src/test/resources/lexical/synthetic-mvp/* text eol=lf
 backend/src/test/resources/audio/** text eol=lf
+
+# R03-01 portable wire fixtures and offline code.
+tools/oald10-import/** text eol=lf
+backend/src/test/java/com/readict/lexical/core/Oald10Offline*.java text eol=lf

@@ -215,3 +215,7 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 `tools/dictionary-import` 新增 diagnose/trace 的 `--experiment e03` 和 `--experiment e01-e02-e03`；仅离线实验，convert/validate 拒绝。旧 r4/e01/e02/e01-e02 行为保持。完整执行和正式采用阻断见[Q01-04报告](../readict-design/validation/implementation/m02/coverage-q01-04-e03-2026-12-03/README.md)。
 
 诊断额外输出 edges.jsonl 和 resolution-index.jsonl；audit-mappings 使用同一组件索引，额外输出 decisions.jsonl、aliases.jsonl，分别报告解析、身份和映射采用。关系-only组件保留原始证据，不代表已批准独立lemma；待解决的词性/义项范围不能作为全组件映射发布。无正式包、数据库导入或收藏迁移。
+
+### M02-R03-01 OALD10 离线构建
+
+正式离线工具位于 [tools/oald10-import](tools/oald10-import/README.md)，输入已解包 OALD10，固定依赖并生成新版数据包；提供 Python 自校验、独立 Java 测试校验和冻结样本验证。不连接数据库，不导入或激活数据集，不清理收藏；生产查询及旧 COL 入口本阶段保持，后续按 R03-02—04 替换。实际构建、质量数据和限制见[设计仓库执行记录](../readict-design/validation/implementation/m02/oald10-r03/README.md)。

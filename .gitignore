@@ -11,3 +11,5 @@
 .vscode/
 *.log
 **/__pycache__/
+
+/pytest-of-*/
