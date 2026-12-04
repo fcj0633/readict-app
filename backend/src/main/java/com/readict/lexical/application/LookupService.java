@@ -103,6 +103,7 @@ public class LookupService {
             List<String> senseIds = new ArrayList<>();
             List<LookupReceiptStore.FavoriteDraft> favorites = new ArrayList<>();
             for (JsonNode region : regions) {
+                if (!region.path("identityConfirmed").asBoolean() || !region.path("favoritable").asBoolean() || "NAVIGATION".equals(region.path("matchKind").asString())) continue;
                 entryIds.add(region.path("entryId").asString());
                 for (JsonNode sense : region.path("senses")) {
                     senseIds.add(sense.path("senseId").asString());
@@ -131,7 +132,7 @@ public class LookupService {
             pronunciations = pronunciationsByWord.get(headword);
         }
         return new LookupResponse(lookupId, expiresAt, result.status(), result.queryKey(), dataset,
-                result.resolvedLemmaKey(), entry, List.copyOf(regions), source, pronunciations, audioError, null);
+                result.resolvedLemmaKey(), entry, List.copyOf(regions), source, pronunciations, audioError, null, result.resultKind());
     }
 
     private static PronunciationView pronunciation(AudioCatalog.Pronunciations value) {

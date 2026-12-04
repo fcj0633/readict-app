@@ -82,6 +82,23 @@ class LookupServiceTest {
         assertThat(response.entry()).isNotNull();
     }
 
+    @Test void referenceOnlyHasNoReceiptAndMixedNavigationCannotBecomeFavoriteDraft() {
+        UUID owner=UUID.randomUUID(),bookId=UUID.randomUUID(),artifactId=UUID.randomUUID();
+        var book=new BookEntity();book.setId(bookId);book.setStatus("READY");book.setActiveArtifactId(artifactId);var artifact=new BookArtifactEntity();artifact.setId(artifactId);artifact.setStatus("READY");
+        when(books.findOwned(bookId,owner)).thenReturn(book);when(artifacts.selectById(artifactId)).thenReturn(artifact);when(sources.validate(eq(artifact),any())).thenReturn(source(artifactId));
+        var dataset=new DictionaryProvider.DatasetRef("dict-1","v1","lexical-normalize-v1","local-oald10","oald10-policy-v1");
+        var related=DictionaryJson.JSON.createObjectNode();related.put("entryId","related-entry");related.put("headword","child");related.put("matchKind","NAVIGATION");related.put("identityConfirmed",false);related.put("favoritable",false);related.putArray("senses").addObject().put("senseId","related-sense");
+        var regions=DictionaryJson.JSON.createArrayNode().add(related);
+        when(dictionary.lookup("children",null)).thenReturn(new DictionaryProvider.LookupResult("NOT_FOUND","children",dataset,null,regions));
+        when(audio.find("child","lexical-normalize-v1")).thenThrow(new com.readict.lexical.core.DictionaryJson.DictionaryFailure("AUDIO_NORMALIZATION_UNSUPPORTED"));
+        var principal=new ReadictPrincipal(owner,0,Instant.now());var context=new SourceContext(artifactId,"OEBPS/Text/ch1.xhtml","b-1",0,25,"The children are running.","children",4,12,"word","sentence",new Quote("The children are running.","",""));var request=new LookupRequest(bookId,context,null,null);
+        var response=service.lookup(principal,request);assertThat(response.resultKind()).isEqualTo("REFERENCE_ONLY");assertThat(response.lookupId()).isNull();assertThat(response.entry()).isNull();assertThat(response.resolvedLemmaKey()).isNull();verifyNoInteractions(receipts);
+        var trusted=related.deepCopy();trusted.put("entryId","trusted-entry");trusted.put("matchKind","INFLECTION");trusted.put("identityConfirmed",true);trusted.put("favoritable",true);trusted.put("lemmaKey","child");trusted.put("entryKey","s0:o0");trusted.put("lemma","child");trusted.putArray("senses").addObject().put("senseId","trusted-sense").put("senseKey","p0").put("pos","noun").put("zh","合成释义");regions.add(trusted);
+        when(dictionary.lookup("children",null)).thenReturn(new DictionaryProvider.LookupResult("FOUND","children",dataset,"child",regions));
+        when(receipts.create(any(),any(),any(),any(),any(),any(),any(),any())).thenAnswer(invocation->{List<LookupReceiptStore.FavoriteDraft> drafts=invocation.getArgument(7);assertThat(drafts).extracting(LookupReceiptStore.FavoriteDraft::senseId).containsExactly("trusted-sense");return new LookupReceiptStore.Receipt(UUID.randomUUID(),owner,bookId,artifactId,"FOUND",null,source(artifactId),List.of("trusted-entry"),List.of("trusted-sense"),Instant.now(),drafts);});
+        service.lookup(principal,request);
+    }
+
     private static SourceView source(UUID artifactId) {
         return new SourceView(artifactId, "a".repeat(64), "epub-safe-v1", "OEBPS/Text/ch1.xhtml", "b-1",
                 0, 25, "sentence", "The children are running.", "children", 4, 12,

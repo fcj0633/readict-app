@@ -58,8 +58,7 @@ public final class DictionaryQuery {
                     var queries=new ArrayList<Object>();
                     for(String word:words){
                         var r=provider.lookup(word,null);var q=new LinkedHashMap<String,Object>();q.put("word",word);q.put("status",r.status());q.put("queryKey",r.queryKey());q.put("dataset",r.dataset());q.put("resolvedLemmaKey",r.resolvedLemmaKey());q.put("regionCount",r.regions().size());q.put("resultHash",hash(r));
-                        var legacyRegions=r.regions().deepCopy();for(var region:legacyRegions)((tools.jackson.databind.node.ObjectNode)region).remove("sourceOrdinal");
-                        q.put("legacyR4Hash",hash(new DictionaryProvider.LookupResult(r.status(),r.queryKey(),r.dataset(),r.resolvedLemmaKey(),legacyRegions)));
+                        q.put("resultKind",r.resultKind());
                         int senses=0;var ids=new ArrayList<String>();var lemmas=new LinkedHashSet<String>();
                         for(var region:r.regions()){senses+=region.path("senses").size();ids.add(region.path("entryId").asString());lemmas.add(region.path("lemmaKey").asString());}
                         q.put("senseCount",senses);q.put("entryIds",ids);q.put("lemmaKeys",lemmas);

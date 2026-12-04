@@ -5,3 +5,6 @@ backend/src/test/resources/audio/** text eol=lf
 # R03-01 portable wire fixtures and offline code.
 tools/oald10-import/** text eol=lf
 backend/src/test/java/com/readict/lexical/core/Oald10Offline*.java text eol=lf
+
+# R03-02 packaged OALD10 contracts retain their build-tool byte hashes.
+backend/src/main/resources/lexical/oald10/** text eol=lf

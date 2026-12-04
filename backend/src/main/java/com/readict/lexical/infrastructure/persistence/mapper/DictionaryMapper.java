@@ -25,5 +25,7 @@ public interface DictionaryMapper {
     long countForms(@Param("id") byte[] id);
     long emptyEntries(@Param("id") byte[] id);
     List<Map<String,Object>> findEntries(@Param("id") byte[] id,@Param("key") String key);
+    List<Map<String,Object>> findForms(@Param("id") byte[] id,@Param("key") String key,@Param("navigation") boolean navigation);
+    List<Map<String,Object>> entriesByIds(@Param("id") byte[] id,@Param("entries") List<byte[]> entries);
     List<Map<String,Object>> findSenses(@Param("id") byte[] id,@Param("entries") List<byte[]> entries);
 }
