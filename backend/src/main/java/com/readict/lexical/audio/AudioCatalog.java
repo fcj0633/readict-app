@@ -20,31 +20,25 @@ public class AudioCatalog {
     @org.springframework.beans.factory.annotation.Autowired
     public AudioCatalog(AudioMapper db){this(db,Clock.systemUTC());}
     AudioCatalog(AudioMapper db,Clock clock){this.db=db;this.clock=clock;}
-    public Pronunciations find(String displayHeadword,String normalizeVersion) {
-        check("col-normalize-v1".equals(normalizeVersion),"AUDIO_NORMALIZATION_UNSUPPORTED");
-        String word=normalize(displayHeadword);
-        try{
-            var active=db.active();if(active==null||active.get("dataset_id")==null)return new Pronunciations("notConfigured",displayHeadword,"local-sound",null,null,List.of());
+    /** Captures even an unconfigured catalog, so one response never mixes datasets. */
+    public record Snapshot(String datasetId, String version, String normalizeVersion) {}
+    public Snapshot snapshot() {
+        try {
+            var active=db.active();
+            if(active==null || active.get("dataset_id")==null) return new Snapshot(null,null,null);
             check("READY".equals(active.get("status")),"AUDIO_NOT_READY");
-            String dataset=UuidBinaryTypeHandler.decode((byte[])active.get("dataset_id")).toString();
             var manifest=parse((String)active.get("manifest"));
-            return load(displayHeadword,word,dataset,manifest.path("version").asText());
-        }catch(DataAccessException e){throw new DictionaryFailure("AUDIO_DATABASE_UNAVAILABLE");}
+            String normalization=manifest.path("normalizeVersion").asString();
+            check("col-normalize-v1".equals(normalization),"AUDIO_NORMALIZATION_UNSUPPORTED");
+            return new Snapshot(UuidBinaryTypeHandler.decode((byte[])active.get("dataset_id")).toString(),manifest.path("version").asString(),normalization);
+        } catch(DataAccessException e) { throw new DictionaryFailure("AUDIO_DATABASE_UNAVAILABLE"); }
     }
-
-    /** Uses one already-read audio dataset snapshot for every word in one lookup response. */
-    public Pronunciations findInDataset(String displayHeadword,String normalizeVersion,String datasetId) {
-        check("col-normalize-v1".equals(normalizeVersion),"AUDIO_NORMALIZATION_UNSUPPORTED");
-        check(datasetId!=null,"AUDIO_NOT_READY");
-        String word=normalize(displayHeadword);
-        try{
-            UUID.fromString(datasetId);
-            var row=db.dataset(bytes(datasetId));
-            check(row!=null&&"READY".equals(row.get("status")),"AUDIO_NOT_READY");
-            var manifest=parse((String)row.get("manifest"));
-            return load(displayHeadword,word,datasetId,manifest.path("version").asText());
-        }catch(IllegalArgumentException e){throw new DictionaryFailure("AUDIO_NOT_READY");}
-        catch(DataAccessException e){throw new DictionaryFailure("AUDIO_DATABASE_UNAVAILABLE");}
+    public Pronunciations find(String headword) { return findInSnapshot(headword,snapshot()); }
+    public Pronunciations findInSnapshot(String headword,Snapshot snapshot) {
+        if(snapshot.datasetId()==null) return new Pronunciations("notConfigured",headword,"local-sound",null,null,List.of());
+        check("col-normalize-v1".equals(snapshot.normalizeVersion()),"AUDIO_NORMALIZATION_UNSUPPORTED");
+        try { return load(headword,normalize(headword),snapshot.datasetId(),snapshot.version()); }
+        catch(DataAccessException e) { throw new DictionaryFailure("AUDIO_DATABASE_UNAVAILABLE"); }
     }
 
     private Pronunciations load(String displayHeadword,String word,String dataset,String datasetVersion) {

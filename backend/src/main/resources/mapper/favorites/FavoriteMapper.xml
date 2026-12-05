@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.readict.favorites.infrastructure.persistence.mapper.FavoriteMapper">
+  <select id="surfaceLemmas" resultType="map">
+    SELECT lemma_key FROM dictionary_entry WHERE dataset_id=#{args[0]} AND lemma_key=#{args[1]}
+    UNION
+    SELECT e.lemma_key FROM dictionary_form_mapping f JOIN dictionary_entry e ON e.dataset_id=f.dataset_id AND e.id=f.entry_id
+    WHERE f.dataset_id=#{args[0]} AND f.surface_key=#{args[1]} AND f.relation='INFLECTION' AND f.identity_confirmed=TRUE
+  </select>
   <select id="formEvidence" resultType="map">
-    SELECT COUNT(*) AS n FROM dictionary_form_mapping f JOIN dictionary_entry e ON e.dataset_id=f.dataset_id AND e.id=f.entry_id WHERE f.dataset_id=#{args[0]} AND f.surface_key=#{args[1]} AND e.lemma_key=#{args[2]}
+    SELECT COUNT(*) AS n FROM dictionary_form_mapping f JOIN dictionary_entry e ON e.dataset_id=f.dataset_id AND e.id=f.entry_id WHERE f.dataset_id=#{args[0]} AND f.relation='INFLECTION' AND f.identity_confirmed=TRUE AND f.surface_key=#{args[1]} AND e.lemma_key=#{args[2]}
   </select>
   <insert id="insertWord">
     INSERT INTO user_favorite_word(id,user_id,lemma_key,lemma,first_surface,ipa_snapshot,pos_snapshot,meaning_snapshot,dictionary_provider,dictionary_version,dictionary_dataset_id,dataset_version,entry_key,sense_key,lemma_method,normalization_version,created_at) VALUES(#{args[0]},#{args[1]},#{args[2]},#{args[3]},#{args[4]},#{args[5]},#{args[6]},#{args[7]},#{args[8]},#{args[9]},#{args[10]},#{args[11]},#{args[12]},#{args[13]},#{args[14]},#{args[15]},#{args[16]})
@@ -29,7 +35,7 @@
     UPDATE mutation_receipt SET resource_state='deleted' WHERE user_id=#{args[0]} AND favorite_id=#{args[1]}
   </update>
   <select id="matchWords" resultType="map">
-    SELECT w.* FROM user_favorite_word w WHERE w.user_id=#{args[0]} AND (w.lemma_key=#{args[1]} OR w.first_surface=#{args[2]} OR EXISTS(SELECT 1 FROM dictionary_form_mapping f JOIN dictionary_entry e ON e.dataset_id=f.dataset_id AND e.id=f.entry_id WHERE f.dataset_id=w.dictionary_dataset_id AND f.surface_key=#{args[3]} AND e.lemma_key=w.lemma_key))
+    SELECT w.* FROM user_favorite_word w WHERE w.user_id=#{args[0]} AND (w.lemma_key=#{args[1]} OR w.first_surface=#{args[2]} OR EXISTS(SELECT 1 FROM dictionary_form_mapping f JOIN dictionary_entry e ON e.dataset_id=f.dataset_id AND e.id=f.entry_id WHERE f.dataset_id=w.dictionary_dataset_id AND f.relation='INFLECTION' AND f.identity_confirmed=TRUE AND f.surface_key=#{args[3]} AND e.lemma_key=w.lemma_key))
   </select>
   <select id="word" resultType="map">
     SELECT * FROM user_favorite_word WHERE user_id=#{args[0]} AND id=#{args[1]} <if test="args[2]">FOR UPDATE</if>

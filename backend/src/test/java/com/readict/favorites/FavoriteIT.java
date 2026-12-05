@@ -102,7 +102,7 @@ class FavoriteIT {
                 sentence, "children", wordStart, wordStart + 8, "epubcfi(/6/2!/4/2/1:" + wordStart + ")",
                 "epubcfi(/6/2!/4/2/1:0)", new com.readict.lexical.api.DictionaryLookupDtos.Quote(sentence, "", " 100%_!"));
         var normalized = validator.validate(artifacts.selectById(seed.artifactId()), source);
-        var dataset = new com.readict.lexical.api.DictionaryLookupDtos.DatasetView("00000000-0000-4000-8000-000000000001", "synthetic-v1", "col-normalize-v1", "synthetic", "unverified");
+        var dataset = new com.readict.lexical.api.DictionaryLookupDtos.DatasetView("00000000-0000-4000-8000-000000000001", "synthetic-v1", "lexical-normalize-v1", "local-oald10", "oald10-policy-v1");
         var receipt = receipts.create(seed.userId(), seed.bookId(), normalized, "FOUND", dataset, List.of("entry"), List.of("sense"),
                 List.of(new com.readict.lexical.application.LookupReceiptStore.FavoriteDraft("sense", "entry", "s0", "child", "child", "FORM", "/test/", "noun", meaning)));
         return new com.readict.favorites.application.FavoriteService.SaveRequest(receipt.id(), "sense", null, source);

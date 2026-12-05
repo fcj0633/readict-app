@@ -18,7 +18,7 @@ public class FavoritePronunciationService {
         var row=db.word(user,favorite,false);
         if(row==null) throw new ApiProblem(404,"FAVORITE_NOT_FOUND","收藏不存在");
         try {
-            var value=audio.find(FavoriteRepository.text(row,"lemma"),FavoriteRepository.text(row,"normalization_version"));
+            var value=audio.find(FavoriteRepository.text(row,"lemma"));
             return new PronunciationView(value.status(),value.word(),value.source(),value.audioDatasetId(),
                     value.audioDatasetVersion(),value.items().stream()
                     .map(item -> new PronunciationItem(item.audioId(),item.accent(),item.mime(),item.durationMs())).toList());

@@ -222,3 +222,12 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 ### M02-R03-01 OALD10 离线构建
 
 正式离线工具位于 [tools/oald10-import](tools/oald10-import/README.md)，输入已解包 OALD10，固定依赖并生成新版数据包；提供 Python 自校验、独立 Java 测试校验和冻结样本验证。不连接数据库，不导入或激活数据集，不清理收藏；生产查询及旧 COL 入口本阶段保持，后续按 R03-02—04 替换。实际构建、质量数据和限制见[设计仓库执行记录](../readict-design/validation/implementation/m02/oald10-r03/README.md)。
+
+
+### M02-R03-03 OALD10 界面、收藏与独立音频
+
+查词响应按后端数组顺序保留同一 lemma 的全部独立义项。参考导航可浏览和播放相关词条录音，不提供收藏身份；可信候选缺少回执时只读。收藏详情保留同一主体的全部可信释义，列表仍显示两个，不能通过导航或歧义原文匹配自动取消其他候选的收藏。
+
+音频按自身 manifest 的 `normalizeVersion` 捕获一次快照，包含未配置状态；不再依赖词典的规范化版本。现有 `col-normalize-v1` 只作为已知音频包算法标识保留。录音格式、音频包与媒体接口不变。
+
+真实 test 应用验收入口为 `backend` 的显式 `Oald10ApplicationIT` 与 `frontend/e2e/oald10.mjs`；需要本机已验证的完整音频包、OALD10 READY 数据集、Playwright 和 Chrome。测试使用新建的私有媒体目录、it_ 账号、合成 EPUB 与独立 Vite 端口，核对数据库身份及 CAS 后恢复活动指针。普通测试不运行它、不调用外部模型。实际结果、参数、环境边界及 R03-04 条件见[执行记录](../readict-design/validation/implementation/m02/oald10-r03/r03-03/README.md)。本阶段不执行 dev 切换和历史数据清理。

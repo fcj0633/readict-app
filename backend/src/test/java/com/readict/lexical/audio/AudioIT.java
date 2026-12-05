@@ -70,7 +70,7 @@ class AudioIT {
     @Test void activationConflictsAndRollbackKeepAudioDatasetIsolation() throws Exception{
         var a=bundle(1);var b=bundle(2);String first=a.manifest().path("datasetId").asText(),second=b.manifest().path("datasetId").asText();importer.importBundle(a,false);importer.importBundle(b,false);activate(first);long prior=expectedVersion;
         assertThat(importer.activate(first,prior).get("activeVersion")).isEqualTo(prior);activate(second);assertThatThrownBy(()->importer.activate(first,prior)).hasMessage("AUDIO_VERSION_CONFLICT");activate(first);
-        var catalog=new AudioCatalog(db);assertThat(catalog.find("sample","col-normalize-v1").audioDatasetId()).isEqualTo(first);assertThat(catalog.find("sample","col-normalize-v1").status()).isEqualTo("available");activate(second);assertThat(catalog.find("sample","col-normalize-v1").status()).isEqualTo("ambiguous");
+        var catalog=new AudioCatalog(db);assertThat(catalog.find("sample").audioDatasetId()).isEqualTo(first);assertThat(catalog.find("sample").status()).isEqualTo("available");activate(second);assertThat(catalog.find("sample").status()).isEqualTo("ambiguous");
         assertThatThrownBy(()->jdbc().update("UPDATE dictionary_audio_mapping SET audio_id=(SELECT id FROM dictionary_audio_asset WHERE dataset_id=? LIMIT 1) WHERE dataset_id=?",bytes(first),bytes(second))).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
     @Test void simultaneousActivationHasExactlyOneWinner() throws Exception{

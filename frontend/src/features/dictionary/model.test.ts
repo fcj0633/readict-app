@@ -17,15 +17,16 @@ const source = {
 const region = {
   entryId: 'e0000000-0000-4000-8000-000000000001', headword: 'children', lemma: 'children', lemmaKey: 'children',
   phonetics: [{ ipa: '/ˈtʃɪldrən/', accent: 'unknown' }],
-  senses: [{ senseId: 's0000000-0000-4000-8000-000000000001', pos: 'noun', zh: '孩子们', labels: [], providerOrder: 0 }],
+  senses: [{ senseId: 'b0000000-0000-4000-8000-000000000001', pos: 'noun', zh: '孩子们', labels: [], providerOrder: 0 }],
+  matchKind: 'EXACT', identityConfirmed: true, favoritable: true, priority: 0, regionOrder: 0,
   pronunciations: null,
 };
 
 test('decodes a FOUND lookup and its canonical source', () => {
   const value = decodeLookup({
-    lookupId: 'l0000000-0000-4000-8000-000000000001', expiresAt: '2026-11-25T00:00:00Z',
-    status: 'FOUND', queryKey: 'children',
-    dataset: { datasetId: 'd0000000-0000-4000-8000-000000000001', datasetVersion: 'v1', normalizationVersion: 'col-normalize-v1', provider: 'local-col', policyVersion: 'unverified' },
+    lookupId: 'c0000000-0000-4000-8000-000000000001', expiresAt: '2026-11-25T00:00:00Z',
+    status: 'FOUND', resultKind: 'TRUSTED', queryKey: 'children',
+    dataset: { datasetId: 'd0000000-0000-4000-8000-000000000001', datasetVersion: 'v1', normalizationVersion: 'lexical-normalize-v1', provider: 'local-oald10', policyVersion: 'unverified' },
     resolvedLemmaKey: 'children', entry: region, regions: [region], source,
     pronunciations: { status: 'available', word: 'children', source: 'local-sound', audioDatasetId: null, audioDatasetVersion: null, items: [] },
     audioError: null, favoriteState: null,
@@ -37,7 +38,7 @@ test('decodes a FOUND lookup and its canonical source', () => {
 
 test('decodes NOT_FOUND without inventing an entry', () => {
   const value = decodeLookup({
-    status: 'NOT_FOUND', queryKey: 'zzzz', dataset: null, entry: null, regions: [], source,
+    status: 'NOT_FOUND', resultKind: 'NONE', queryKey: 'zzzz', dataset: null, entry: null, regions: [], source,
     pronunciations: null, audioError: null, favoriteState: null,
   });
   assert.equal(value.entry, null);
@@ -47,4 +48,24 @@ test('decodes NOT_FOUND without inventing an entry', () => {
 test('rejects unknown status and malformed source', () => {
   assert.throws(() => decodeLookup({ status: 'MAYBE', source, regions: [] }), ApiError);
   assert.throws(() => decodeLookup({ status: 'FOUND', source: { ...source, artifactId: 'bad' }, regions: [region], entry: region }), ApiError);
+});
+
+test('reference results never acquire identity and contradictory flags are rejected', () => {
+  const reference = { status: 'NOT_FOUND', resultKind: 'REFERENCE_ONLY', source,
+    dataset: { datasetId: 'd0000000-0000-4000-8000-000000000001', datasetVersion: 'v1', normalizationVersion: 'lexical-normalize-v1', provider: 'local-oald10', policyVersion: 'p' },
+    entry: null, regions: [{ ...region, matchKind: 'NAVIGATION', priority: 30, identityConfirmed: false, favoritable: false }] };
+  assert.equal(decodeLookup(reference).resultKind, 'REFERENCE_ONLY');
+  for (const patch of [{ lookupId: 'c0000000-0000-4000-8000-000000000001' },
+    { regions: [{ ...region, matchKind: 'NAVIGATION' }] }, { resultKind: undefined }])
+    assert.throws(() => decodeLookup({ ...reference, ...patch }), ApiError);
+});
+
+test('trusted results without receipt stay read-only and optional fields do not hide Chinese', () => {
+  const value = { status: 'FOUND', resultKind: 'TRUSTED', source, resolvedLemmaKey: 'children',
+    dataset: { datasetId: 'd0000000-0000-4000-8000-000000000001', datasetVersion: 'v1', normalizationVersion: 'lexical-normalize-v1', provider: 'local-oald10', policyVersion: 'p' },
+    entry: null, regions: [{ ...region, phonetics: 'unusable optional data', senses: [{ ...region.senses[0], rawPos: null, labels: null }] }] };
+  const decoded = decodeLookup(value);
+  assert.equal(decoded.lookupId, null); assert.equal(decoded.regions[0]!.senses[0]!.zh, '孩子们');
+  for (const changes of [{ identityConfirmed: undefined }, { identityConfirmed: 'true' }, { favoritable: false }, { priority: 30 }, { regionOrder: 1 }])
+    assert.throws(() => decodeLookup({ ...value, regions: [{ ...value.regions[0], ...changes }] }), ApiError);
 });

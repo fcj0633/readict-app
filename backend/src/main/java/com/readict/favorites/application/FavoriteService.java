@@ -105,6 +105,15 @@ public class FavoriteService {
         var source=sources.validate(artifact,request.source());
         var candidates=db.matchWords(bytes(user),normalize(source.surface()),source.surface(),normalize(source.surface()));
         var matches=candidates.stream().filter(w -> confirms(w,source.surface())).toList();
+        Set<String> legalLemmas=new HashSet<>();
+        Set<UUID> datasets=new HashSet<>();
+        for(var match:matches) {
+            UUID dataset=id(match,"dictionary_dataset_id");
+            legalLemmas.add(text(match,"lemma_key"));
+            if(dataset!=null && datasets.add(dataset))
+                for(var row:db.surfaceLemmas(bytes(dataset),normalize(source.surface()))) legalLemmas.add(text(row,"lemma_key"));
+        }
+        if(legalLemmas.size()>1) throw new ApiProblem(409,"FAVORITE_WORD_UNAVAILABLE","当前词条存在多个原型，请重新查词后选择");
         if(matches.size()!=1) throw new ApiProblem(409,"FAVORITE_WORD_UNAVAILABLE","当前词条未确认，请重新查词后收藏");
         return new State("FAVORITED",id(matches.getFirst(),"id"));
     }

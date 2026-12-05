@@ -5,7 +5,7 @@ import { ChevronDown, Loader2, Volume2, X } from 'lucide-react';
 import { placeCard } from '../reader/preview/position';
 import type { TextSelection } from '../reader/engine/selection';
 import type { LookupRegion, LookupViewState } from './model';
-import { activeLemma, candidateGroups, groupSenses } from './sense-groups';
+import { activeLemma, candidateGroups, groupSenses, preferredPhonetic } from './sense-groups';
 import { SenseGroups } from './SenseGroups';
 import { FavoriteButton } from '../favorites/FavoriteButton';
 import '../favorites/favorites.css';
@@ -69,8 +69,9 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
   const regions = data ? (data.regions.length ? data.regions : data.entry ? [data.entry] : []) : [];
   const region = activeLemma(regions, activeRegion) ?? data?.entry ?? undefined;
   const lemma = displayLemma(region, selection.source.surface);
-  const phonetic = region?.phonetics.find(item => item.ipa)?.ipa;
   const groups = groupSenses(regions, activeRegion);
+  const phonetic = preferredPhonetic(groups[0]?.region)?.ipa;
+  const reference = data?.resultKind === 'REFERENCE_ONLY';
   const visibleGroups = groups.slice(0, 3);
   const moreGroups = groups.slice(3);
   const candidates = candidateGroups(regions);
@@ -84,22 +85,23 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
   return <section ref={cardRef} className="dictionary-preview dictionary-card" style={style}
     role="dialog" aria-label={region ? `查询 ${lemma}` : '查词'} data-testid="dictionary-card">
     <div className="dictionary-topline">
-      <span className="dictionary-preview-badge">COL 词典</span>
+      <span className="dictionary-preview-badge">牛津高阶</span>
       <div className="dictionary-top-actions">
-        {(data?.status === 'FOUND' || data?.status === 'AMBIGUOUS') && data.lookupId && primarySenseId
+        {data?.resultKind === 'TRUSTED' && groups[0]?.region.favoritable && data.lookupId && primarySenseId
           ? <FavoriteButton key={`${data.lookupId}:${primarySenseId}`} compact lookupId={data.lookupId} senseId={primarySenseId}
               source={data.source} lemma={lemma} translationId={selection.contextKind === 'sentence' ? translation.result?.translationId : null} bookId={bookId} />
-          : (state.phase === 'error' || data?.status === 'NOT_FOUND' || data?.status === 'UNSUPPORTED_QUERY')
-            ? <FavoriteButton key={`${selection.source.wordRangeCfi}:state-source`} compact bookId={bookId} source={selection.source} lemma={selection.source.surface} /> : null}
+          : !reference && data?.resultKind !== 'TRUSTED' && (state.phase === 'error' || data?.resultKind === 'NONE')
+            ? <FavoriteButton key={`${bookId}:${selection.source.artifactId}:${selection.source.wordRangeCfi}:state-source`} compact bookId={bookId} source={selection.source} lemma={selection.source.surface} /> : null}
         <button type="button" className="reader-icon-button" aria-label="关闭词典卡片" onClick={onClose}><X size={18} aria-hidden="true" /></button>
       </div>
     </div>
     <div className="dictionary-word-info">
-      <h2>{lemma}</h2>
-      {showSurface && <p className="dictionary-meta">原文词形：{selection.source.surface}</p>}
+      <h2>{reference ? selection.source.surface : lemma}</h2>
+      {reference && <p className="dictionary-meta">相关词条：{lemma}</p>}
+      {showSurface && !reference && <p className="dictionary-meta">原文词形：{selection.source.surface}</p>}
       <div className="dictionary-pronunciation-row">
         {phonetic && <span className="dictionary-inline-ipa">{phonetic}</span>}
-        {(data?.status === 'FOUND' || data?.status === 'AMBIGUOUS') && region && <div className="dictionary-audio" aria-label="发音">
+        {(data?.resultKind === 'TRUSTED' || reference) && region && <div className="dictionary-audio" aria-label={reference ? `相关词条 ${lemma} 发音` : '发音'}>
           {data.audioError ? <span>音频暂不可用</span>
             : audio?.status === 'notConfigured' ? <span>音频未配置</span>
             : audio?.status === 'missing' || playable.length === 0 ? <span>暂无录音</span>
@@ -126,7 +128,7 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
     </div>}
 
     {state.phase === 'ready' && data && <>
-      {data.status === 'NOT_FOUND' && <div className="dictionary-empty">
+      {data.status === 'NOT_FOUND' && !reference && <div className="dictionary-empty">
         <p>未收录「{data.source.surface}」。</p>
         <span>原文仍可继续阅读，换一个词试试。</span>
       </div>}
@@ -134,7 +136,7 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
         <p>暂不支持这个查询。</p>
         <span>请选择英文单词后重试。</span>
       </div>}
-      {(data.status === 'FOUND' || data.status === 'AMBIGUOUS') && region && <>
+      {(data.resultKind === 'TRUSTED' || reference) && region && <>
         {candidates.length > 1 && <div className="dictionary-candidates" aria-label="词条候选">
           {candidates.map(candidate => <button key={candidate.key} type="button"
             className={`dictionary-candidate${candidate.key === selectedLemmaKey ? ' active' : ''}`}

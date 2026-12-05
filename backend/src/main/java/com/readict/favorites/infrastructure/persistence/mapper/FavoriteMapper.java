@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Param;
 
 /** Complex locks, merges, pagination and immutable snapshots use explicit XML. */
 public interface FavoriteMapper {
+    List<Map<String,Object>> surfaceLemmas(@Param("args") Object[] args);
     Map<String,Object> formEvidence(@Param("args") Object[] args);
     int insertWord(@Param("args") Object[] args);
     int insertExample(@Param("args") Object[] args);
