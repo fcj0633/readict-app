@@ -1,7 +1,7 @@
 import { readFile, realpath, lstat,readdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { fingerprint } from '../parser-adapter.mjs';
-import { rows, strictJson } from '../bundle.mjs';
+import { rows, strictJson } from '../json-lines.mjs';
 import { uuid8 } from '../identity.mjs';
 import { normalize } from '../normalize.mjs';
 import { hash } from './inspect.mjs';

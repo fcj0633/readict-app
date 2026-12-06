@@ -1,6 +1,6 @@
 spring:
   flyway:
-    # M07 V11 is approved for readict_test only; dev migration needs separate authorization.
-    target: ${READICT_DEV_FLYWAY_TARGET:10}
+    # R03-04: dev 已授权执行 OALD10 V12；禁止在迁移中清理业务数据。
+    target: ${READICT_DEV_FLYWAY_TARGET:12}
   datasource:
     url: jdbc:mysql://127.0.0.1:3306/readict_dev?characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true

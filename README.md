@@ -62,6 +62,7 @@ $env:JAVA_TOOL_OPTIONS = "-Duser.timezone=UTC -Dfile.encoding=UTF-8 `"-Djdk.net.
 终端 A，在根目录加载开发配置后启动后端：
 
 ```powershell
+. ./.local/Load-LocalEnvironment.ps1 dev
 Set-Location backend
 mvn spring-boot:run '-Dspring-boot.run.profiles=dev'
 ```
@@ -88,22 +89,22 @@ npm run dev
 
 ## M02 OALD10 后端词典底座
 
-正式 Java 校验、导入和查询只支持 `readict-oald10-bundle-1` / `local-oald10`。离线构建见 [OALD10 工具](tools/oald10-import/README.md)，实际实施及复现见[设计仓库 R03-02 记录](../readict-design/validation/implementation/m02/oald10-r03/r03-02/README.md)。原 COL 工具保留为历史文件及独立音频依赖，不作为新词典入口；旧 COL 包和活动数据集被新链路拒绝。
+正式 Java 校验、导入和查询只支持 `readict-oald10-bundle-1` / `local-oald10`。离线构建见 [OALD10 工具](tools/oald10-import/README.md)，实际实施及复现见[设计仓库 R03-02 记录](../readict-design/validation/implementation/m02/oald10-r03/r03-02/README.md)。COL 词典实现已废弃并移除；`tools/dictionary-import` 仅保留独立音频工具及必要共享模块。旧 COL 包和活动数据集被正式链路拒绝。
 
-在 backend/ 执行 `mvn package`，生成 Web JAR 和 `readict-backend-0.0.1-SNAPSHOT-dictionary-tool.jar`。文件 validate 独立运行，不启动 Spring、数据库或 Python；import/inspect/activate 按显式目标环境启动受保护的数据库/Flyway。以下仅为隔离 test 库操作示例；dev 切换和历史数据清理留给 R03-04。
+在 backend/ 执行 `mvn package`，生成 Web JAR 和 `readict-backend-0.0.1-SNAPSHOT-dictionary-tool.jar`。文件 validate 独立运行，不启动 Spring、数据库或 Python；import/inspect/activate 按显式目标环境启动受保护的数据库/Flyway。以下为 dev 操作示例；执行前加载 dev 专用凭据并确认目标数据库，test 验证须显式改用 test 配置。正常启动不导入数据、不清理收藏。
 
 ```powershell
 $readictTool = './target/readict-backend-0.0.1-SNAPSHOT-dictionary-tool.jar'
 $readictBundle = '<OALD10 完整数据包路径>'
 java -jar $readictTool validate --bundle $readictBundle
-# 加载 test 专用 DB_APP_* / DB_MIGRATION_* 凭据后执行。
-java -jar $readictTool import --bundle $readictBundle --spring.profiles.active=test
+# 加载 dev 专用 DB_APP_* / DB_MIGRATION_* 凭据后执行。
+java -jar $readictTool import --bundle $readictBundle --spring.profiles.active=dev
 # 中断后仅对原包增加 --resume。
 $readictDataset = (Get-Content (Join-Path $readictBundle 'manifest.json') -Raw | ConvertFrom-Json).datasetId
-java -jar $readictTool inspect --dataset $readictDataset --spring.profiles.active=test
+java -jar $readictTool inspect --dataset $readictDataset --spring.profiles.active=dev
 # 显式激活前读取实际 activeVersion；导入 READY 不自动激活。
-java -jar $readictTool activate --dataset $readictDataset --expected-active-version <实际版本> --spring.profiles.active=test
-java -jar $readictTool query --words-file <每行一个查询词的文件> --spring.profiles.active=test
+java -jar $readictTool activate --dataset $readictDataset --expected-active-version <实际版本> --spring.profiles.active=dev
+java -jar $readictTool query --words-file <每行一个查询词的文件> --spring.profiles.active=dev
 ```
 
 退出码：0 成功，2 输入/schema 错误，3 质量门槛失败，4 数据库/租约/身份/活动版本冲突，5 内部异常。激活使用 CAS，相同目标及实际版本的重复操作不升版；不提供 COL 回退。query 使用独立只读事务，不迁移数据库。
@@ -112,7 +113,7 @@ Provider 同时保留精确词头及可信形态，全部独立记录按后端�
 
 普通 `mvn test` 不连接数据库。`mvn -Pmysql-it verify` 只允许 readict_test，覆盖分批事务、租约、所有导入阶段恢复、CAS 和缓存。真实全量验证显式提供 `-Doald10.bundle=<包目录>`、`-Doald10.corpus=<R03-01 corpus-results.json>`、`-Doald10.database.report=<本机输出文件>`；正式包、报告原文和环境放在忽略目录。
 
-R03-02 仅完成 Java 查询底座。本阶段不修改 dev 活动词典、收藏或音频数据；现有前端同形词聚合/重排、参考导航展示、收藏使用契约和音频规范化解耦在 R03-03 完成。新后端遇到 dev 当前旧活动词典会返回不可用，不能将阶段回归通过理解为已经可以切换应用。
+R03-03 已完成界面、收藏和独立音频适配。当前默认词典为 OALD10，不提供 COL 回退；正式切换结果见[执行总结](../readict-design/validation/implementation/m02/oald10-r03/r03-04/README.md)。
 
 ## A02 本机音频底座
 
@@ -129,7 +130,7 @@ java -jar $readictTool audio-activate --dataset <音频数据集UUID> --expected
 
 `audio-validate` 不启动 Spring 或数据库。其余音频子命令不加载 MVC、Session 或账号后台任务，不需要认证 HMAC。默认完整范围校验；`--allow-local-subset` 仅允许有明细的本机缺陷隔离策略。退出码沿用词典工具：0成功、2输入、3质量／策略、4数据库／租约／版本冲突、5内部错误。失败保留旧活动版本，回退使用同样的版本条件切换，不自动删除旧 READY 媒体。
 
-`AudioCatalog.find` 是独立内部接口，按实际展示词头返回录音、口音及音频版本，不改变 COL 音标或文字查询结果。鉴权播放为 `GET/HEAD /api/v1/dictionary/audio/{audioId}`，支持单段 Range、ETag 和 If-Range；认证检查先于条件请求。未登录401、非法标识400、不可访问资源404、未配置或读取故障503。音频目录和导入不提供 HTTP 入口。正式卡片播放已由 M05 接入；机器解码和浏览器媒体事件不替代人工试听。数据权利仍 UNVERIFIED，不允许快照或分发。
+`AudioCatalog.find` 是独立内部接口，按实际展示词头返回录音、口音及音频版本，不依赖词典的规范化版本。鉴权播放为 `GET/HEAD /api/v1/dictionary/audio/{audioId}`，支持单段 Range、ETag 和 If-Range；认证检查先于条件请求。未登录401、非法标识400、不可访问资源404、未配置或读取故障503。音频目录和导入不提供 HTTP 入口。正式卡片播放已由 M05 接入；机器解码和浏览器媒体事件不替代人工试听。数据权利仍 UNVERIFIED，不允许快照或分发。
 
 本轮按 MVP 使用：导入冻结清单，媒体逐文件核验后直接发布至私有目录，READY 复用发布结果并核对数据库计数；启用复用 READY 校验结果并检查计数及活动版本，播放时校验实际摘要。完整复验、存储巡检和断电恢复后置，未声称全面验收；独立 `audio-validate` 仍可按需执行完整媒体校验。
 
@@ -169,7 +170,7 @@ mvn -Pmysql-it verify
 
 ## CR-0006 查词卡片与单词收藏
 
-查词卡片按 COL 原生 sense 组显示 `rawPos` 与完整中文释义，默认三组、更多释义在固定位置的卡片内向下展开并内部滚动；标题使用 lemma，仅真实词形变化显示原文词形。点击父页面或 EPUB iframe 空白关闭，卡内操作、Esc、X 保留。
+查词卡片按 OALD10 后端顺序显示规范词性与完整中文义项，默认三组、更多释义在固定位置的卡片内向下展开并内部滚动；标题使用 lemma，仅真实词形变化显示原文词形。点击父页面或 EPUB iframe 空白关闭，卡内操作、Esc、X 保留。
 
 收藏为两态：未收藏／已收藏；首次收藏只保存当前经来源校验的一句附属例句，跨书／跨句再次遇到同 lemma 不追加、不覆盖首义快照；再次点击直接取消整个单词及附属例句，无二次确认。`/favorites` 为紧凑单词列表，最多三组（窄屏两组）释义、真实音标、独立发音、详情和直接取消；详情显示完整真实释义、全部历史附属例句和静态书名，不提供原文跳转、句子视图或语境计数。
 
@@ -215,13 +216,13 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 
 ### M02-Q01 E03 离线身份与映射实验
 
-`tools/dictionary-import` 新增 diagnose/trace 的 `--experiment e03` 和 `--experiment e01-e02-e03`；仅离线实验，convert/validate 拒绝。旧 r4/e01/e02/e01-e02 行为保持。完整执行和正式采用阻断见[Q01-04报告](../readict-design/validation/implementation/m02/coverage-q01-04-e03-2026-12-03/README.md)。
+此项为已结束的 COL 离线实验，相关工具及特殊身份规则已于 R03-04 删除；历史研究保留在[Q01-04 报告](../readict-design/validation/implementation/m02/coverage-q01-04-e03-2026-12-03/README.md)。
 
 诊断额外输出 edges.jsonl 和 resolution-index.jsonl；audit-mappings 使用同一组件索引，额外输出 decisions.jsonl、aliases.jsonl，分别报告解析、身份和映射采用。关系-only组件保留原始证据，不代表已批准独立lemma；待解决的词性/义项范围不能作为全组件映射发布。无正式包、数据库导入或收藏迁移。
 
 ### M02-R03-01 OALD10 离线构建
 
-正式离线工具位于 [tools/oald10-import](tools/oald10-import/README.md)，输入已解包 OALD10，固定依赖并生成新版数据包；提供 Python 自校验、独立 Java 测试校验和冻结样本验证。不连接数据库，不导入或激活数据集，不清理收藏；生产查询及旧 COL 入口本阶段保持，后续按 R03-02—04 替换。实际构建、质量数据和限制见[设计仓库执行记录](../readict-design/validation/implementation/m02/oald10-r03/README.md)。
+正式离线工具位于 [tools/oald10-import](tools/oald10-import/README.md)，输入已解包 OALD10，固定依赖并生成新版数据包；提供 Python 自校验、独立 Java 测试校验和冻结样本验证。不连接数据库，不导入或激活数据集，不清理收藏；Java 生产查询及正式 dev 切换已在 R03-02—04 完成，旧 COL 入口已删除。实际构建、质量数据和限制见[设计仓库执行记录](../readict-design/validation/implementation/m02/oald10-r03/README.md)。
 
 
 ### M02-R03-03 OALD10 界面、收藏与独立音频

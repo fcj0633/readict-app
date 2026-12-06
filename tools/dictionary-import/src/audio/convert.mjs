@@ -3,7 +3,7 @@ import { join,sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { ParserAdapter, fingerprint, sha256, parserVersion } from '../parser-adapter.mjs';
 import { uuid8 } from '../identity.mjs';
-import { rows, strictJson } from '../bundle.mjs';
+import { rows, strictJson } from '../json-lines.mjs';
 import { absent, sources, hash, writer, audioConverterVersion } from './inspect.mjs';
 import { run, transcodeBatch, cancelled } from './probe.mjs';
 import {quarantinable,subsetPolicy,fullPolicy,approvalRef} from './policy.mjs';
