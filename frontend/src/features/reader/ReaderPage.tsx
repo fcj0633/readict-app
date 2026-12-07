@@ -53,7 +53,8 @@ export default function ReaderPage() {
   const { bookId = '' } = useParams();
   const auth = useAuth();
   const navigate = useNavigate();
-  const { state: navigationState } = useLocation();
+  const { state: navigationState, key: navigationKey } = useLocation();
+  const restoredNavigation = useRef<string | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<EpubJsEngine | null>(null);
   const saverRef = useRef<ProgressSaver | null>(null);
@@ -64,7 +65,6 @@ export default function ReaderPage() {
   const phaseRef = useRef<ReaderPhase>('idle');
   const appliedPrefs = useRef('');
   const lastAnchor = useRef<string | null>(null);
-  const readyAt = useRef(0);
 
   const [phase, setPhase] = useState<ReaderPhase>('loading');
   const [manifest, setManifest] = useState<ReaderManifest | null>(null);
@@ -146,8 +146,7 @@ export default function ReaderPage() {
             setBoundary({ atStart: event.atStart, atEnd: event.atEnd });
             setSpineHref(event.spineHref || null);
             closeLookup();
-            if (phaseRef.current === 'ready' && event.anchor && event.anchor.cfi !== lastAnchor.current
-                && Date.now() - readyAt.current > 800) {
+            if (phaseRef.current === 'ready' && event.anchor && event.anchor.cfi !== lastAnchor.current) {
               lastAnchor.current = event.anchor.cfi;
               saverRef.current?.update(event.anchor);
             }
@@ -180,16 +179,27 @@ export default function ReaderPage() {
           saverRef.current = saver;
         }
         enterPhase('restoring');
-        const returnAnchor = (navigationState as { returnAnchor?: ReadingAnchor } | null)?.returnAnchor;
+        const returnAnchor = restoredNavigation.current !== navigationKey
+          ? (navigationState as { returnAnchor?: ReadingAnchor } | null)?.returnAnchor : undefined;
         const anchor = returnAnchor?.artifactId === loaded.artifactId && returnAnchor.artifactHash === loaded.artifactHash
-          && returnAnchor.pipelineVersion === loaded.pipelineVersion ? returnAnchor : fetched.progress?.anchor ?? firstAnchor(loaded);
+          && returnAnchor.pipelineVersion === loaded.pipelineVersion ? returnAnchor : saver?.currentAnchor ?? fetched.progress?.anchor ?? firstAnchor(loaded);
         if (anchor) {
           const result = await engine.display(anchor);
           if (result === 'quote-fallback') setNotice('已按文本匹配恢复上次位置');
           else if (result === 'chapter-start' && fetched.progress) setNotice('位置无法唯一恢复，已回到本章开头');
         }
+        if (controller.signal.aborted) return;
+        if (returnAnchor) {
+          restoredNavigation.current = navigationKey;
+          // A return target is a one-time navigation instruction, not a permanent reload position.
+          const history = window.history.state;
+          if (history?.key === navigationKey && history.usr?.returnAnchor) {
+            const state = { ...history.usr };
+            delete state.returnAnchor;
+            window.history.replaceState({ ...history, usr: state }, '');
+          }
+        }
         lastAnchor.current = engine.anchor()?.cfi ?? null;
-        readyAt.current = Date.now();
         setSpineHref(engine.currentSpine()?.href ?? loaded.spine[0]?.href ?? null);
         const initialPage = engine.pageInfo();
         if (initialPage) {
@@ -197,6 +207,7 @@ export default function ReaderPage() {
           setBoundary({ atStart: initialPage.atStart, atEnd: initialPage.atEnd });
         }
         enterPhase('ready');
+        if (saver?.state.dirty) void saver.flush();
       } catch (caught) {
         if (controller.signal.aborted) return;
         const code = caught instanceof ApiError ? caught.code : 'ENGINE_INIT_FAILED';
@@ -209,12 +220,15 @@ export default function ReaderPage() {
     return () => {
       controller.abort();
       for (const cleanup of cleanups) cleanup();
-      saverRef.current?.dispose(); saverRef.current = null;
+      const finalAnchor = engine?.anchor();
+      if (finalAnchor) saver?.update(finalAnchor);
+      void saver?.flush(true);
+      saver?.dispose(); saverRef.current = null;
       engineRef.current = null;
       void engine?.destroy();
       enterPhase('idle');
     };
-  }, [bookId, navigationState, auth.user?.id, reloadToken, enterPhase, syncDisplayedPage]);
+  }, [bookId, navigationState, navigationKey, auth.user?.id, reloadToken, enterPhase, syncDisplayedPage]);
 
   const effectivePreferences = shared.origin === `reader:${bookId}` ? settingsState.draft : settingsState.committed && settingsState.committed.version >= (manifest?.settingsVersion ?? 0) ? settingsState.committed.preferences : undefined;
   useEffect(() => {
@@ -235,9 +249,15 @@ export default function ReaderPage() {
   }, [effectivePreferences, phase, syncDisplayedPage]);
 
   useEffect(() => {
-    const flush = () => { void saverRef.current?.flush(); };
+    const flush = () => {
+      const anchor = engineRef.current?.anchor();
+      if (anchor) saverRef.current?.update(anchor);
+      void saverRef.current?.flush(true);
+    };
+    const hidden = () => { if (document.visibilityState === 'hidden') flush(); };
     window.addEventListener('pagehide', flush);
-    return () => { window.removeEventListener('pagehide', flush); flush(); };
+    document.addEventListener('visibilitychange', hidden);
+    return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); };
   }, []);
 
   useEffect(() => () => { playerRef.current?.dispose(); }, []);
@@ -248,16 +268,6 @@ export default function ReaderPage() {
     return () => window.removeEventListener('resize', close);
   }, []);
 
-  useEffect(() => {
-    if (!lookup && !passage) return;
-    const outside = (event: PointerEvent) => {
-      const path = event.composedPath();
-      if (path.some(node => node instanceof Element && node.closest('.dictionary-card, .translation-selection-card'))) return;
-      closeLookup();
-    };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [lookup, passage]);
 
   function getPlayer(): PronunciationPlayer {
     if (!playerRef.current) playerRef.current = new PronunciationPlayer(setPlayback);
@@ -323,7 +333,14 @@ export default function ReaderPage() {
   }, [panel]);
 
 
-  const leave = async () => { closeLookup(); await saverRef.current?.flush(); navigate('/books'); };
+  async function saveLatestPosition() {
+    const engine = engineRef.current, saver = saverRef.current;
+    if (!engine || !saver) return;
+    const anchor = await engine.stableAnchor();
+    if (anchor) saver.update(anchor);
+    await saver.flush();
+  }
+  const leave = async () => { closeLookup(); await saveLatestPosition(); navigate('/books'); };
 
   function togglePanel(next: Exclude<ReaderPanelName, 'none'>) {
     closeLookup();
@@ -388,7 +405,7 @@ export default function ReaderPage() {
         <div className="reader-paper-inner">
           <ReaderPaperHeading title={title} chapter={chapterLabel} />
           <ReaderRail active={panel} onToc={() => togglePanel('contents')}
-            onFavorites={() => { closeLookup(); void (async () => { await saverRef.current?.flush(); navigate(`/favorites?from=${encodeURIComponent(`/reader/${bookId}`)}`, { state: { returnAnchor: engineRef.current?.anchor() } }); })(); }} onSettings={() => togglePanel('settings')} />
+            onFavorites={() => { closeLookup(); void (async () => { await saveLatestPosition(); navigate(`/favorites?from=${encodeURIComponent(`/reader/${bookId}`)}`, { state: { returnAnchor: engineRef.current?.anchor() } }); })(); }} onSettings={() => togglePanel('settings')} />
           <div ref={hostRef} className="reader-canvas" data-phase={phase} />
           {progress.status === 'conflict' && <div className="reader-conflict" role="alert">
             <p>阅读位置已在其他窗口更新。</p>
@@ -434,12 +451,14 @@ export default function ReaderPage() {
               </div>}
       </>}
 
+      {(lookup || passage) && <div className="reader-card-dismiss" aria-hidden="true"
+        onPointerDown={event => { event.preventDefault(); event.stopPropagation(); }}
+        onClick={event => { event.preventDefault(); event.stopPropagation(); closeLookup(); }} />}
       {passage && <PassageTranslationCard key={JSON.stringify(passage.source)} bookId={bookId} selection={passage} onClose={() => closeLookup()} />}
       {lookup && <>
-        <span className="reader-word-highlight" aria-hidden="true" style={{
-          left: lookup.selection.rect.left, top: lookup.selection.rect.top,
-          width: lookup.selection.rect.width, height: lookup.selection.rect.height,
-        }} />
+        {lookup.selection.rects.map((rect, index) => <span key={index} className="reader-word-highlight" aria-hidden="true" style={{
+          left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+        }} />)}
         <DictionaryCard bookId={bookId} selection={lookup.selection} state={lookup.state}
           activeRegion={activeRegion} playback={playback}
           onRegion={index => { setActiveRegion(index); playerRef.current?.stop(); }}

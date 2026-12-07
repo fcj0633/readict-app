@@ -165,10 +165,11 @@ export async function loadProgress(bookId: string, signal?: AbortSignal): Promis
 
 export async function saveProgress(bookId: string, body: {
   expectedVersion: number; requestId: string; anchor: ReadingAnchor;
-}, signal?: AbortSignal): Promise<ReadingProgress> {
-  const csrf = await fetch('/api/v1/auth/csrf', { credentials: 'same-origin' }).then(r => r.json() as Promise<{ token: string; headerName: string }>);
+}, signal?: AbortSignal, options?: { keepalive?: boolean }): Promise<ReadingProgress> {
+  signal = signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+  const csrf = await fetch('/api/v1/auth/csrf', { credentials: 'same-origin', signal, keepalive: options?.keepalive ?? true }).then(r => r.json() as Promise<{ token: string; headerName: string }>);
   const response = await fetch(`/api/v1/books/${encodeURIComponent(bookId)}/progress`, {
-    method: 'PUT', credentials: 'same-origin', signal,
+    method: 'PUT', credentials: 'same-origin', signal, keepalive: options?.keepalive ?? true,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', [csrf.headerName]: csrf.token },
     body: JSON.stringify(body),
   });

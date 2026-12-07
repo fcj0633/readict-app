@@ -50,3 +50,13 @@ test('lookup offsets select the clicked word in every sentence of a block', () =
     wordStart: 4, wordEnd: 12,
   });
 });
+
+test('multiline word paints only fragments and anchors on the clicked piece', async () => {
+  const { wordFragments } = await import('./selection');
+  const a = { left: 80, right: 100, top: 10, bottom: 30, width: 20, height: 20 };
+  const b = { left: 5, right: 35, top: 40, bottom: 60, width: 30, height: 20 };
+  const fragments = wordFragments([a, b], 12, 45, { left: -2, top: 100 });
+  assert.deepEqual(fragments?.rect, { ...b, left: 3, right: 33, top: 140, bottom: 160 });
+  assert.equal(fragments?.rects.length, 2);
+  assert.equal(wordFragments([a, b], 50, 35, { left: 0, top: 0 }), null);
+});

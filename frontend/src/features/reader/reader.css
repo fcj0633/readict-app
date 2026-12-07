@@ -593,3 +593,5 @@
 @media (prefers-reduced-motion: reduce) {
   .reader-shell *, .reader-shell *::after { transition: none !important; animation: none !important; }
 }
+
+.reader-card-dismiss { position: fixed; inset: 0; z-index: 39; background: transparent; touch-action: none; }
