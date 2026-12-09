@@ -8,6 +8,7 @@ import { candidateGroups, decodeSenseGroups, displayPos, groupSenses } from './s
 
 function region(entryId: string, sourceOrdinal: number, sectionOrder: number, senses: { id: string; zh: string; raw?: string }[]): LookupRegion {
   return {
+    matchKind: 'EXACT', identityConfirmed: true, favoritable: true, priority: 0, regionOrder: 0, matchEvidence: null,
     entryId, headword: 'accept', lemma: 'accept', lemmaKey: 'accept', sourceOrdinal, sectionOrder, componentOrder: 0,
     phonetics: [], pronunciations: null, raw: {},
     senses: senses.map((sense, providerOrder) => ({
@@ -16,22 +17,22 @@ function region(entryId: string, sourceOrdinal: number, sectionOrder: number, se
   };
 }
 
-test('uses one source record and preserves native sense groups', () => {
+test('uses all independent records and preserves native sense groups', () => {
   const regions = [
     region('a', 503, 0, [{ id: 'a1', zh: '接受;领受', raw: 'V-T' }, { id: 'a2', zh: '承认;认可', raw: 'V-T' }]),
     region('b', 510, 0, [{ id: 'b1', zh: '接受;领受', raw: 'V-T' }, { id: 'b2', zh: '承认;认可', raw: 'V-T' }]),
   ];
   assert.deepEqual(candidateGroups(regions).map(candidate => candidate.label), ['accept']);
-  assert.deepEqual(groupSenses(regions, 0).map(group => group.senseId), ['a1', 'a2']);
+  assert.deepEqual(groupSenses(regions, 0).map(group => group.senseId), ['a1', 'a2', 'b1', 'b2']);
 });
 
-test('collects multiple regions from the richest source record', () => {
+test('collects all regions in response order', () => {
   const regions = [
     region('a0', 10, 0, [{ id: 'a1', zh: 'adj', raw: 'ADJ' }]),
     region('a1', 10, 1, [{ id: 'a2', zh: 'noun', raw: 'N-SING' }]),
     region('b0', 20, 0, [{ id: 'b1', zh: 'other', raw: 'V-T' }]),
   ];
-  assert.deepEqual(groupSenses(regions, 0).map(group => group.senseId), ['a1', 'a2']);
+  assert.deepEqual(groupSenses(regions, 0).map(group => group.senseId), ['a1', 'a2', 'b1']);
 });
 
 test('decodes backend groups and keeps nullable rawPos', () => {
@@ -40,13 +41,13 @@ test('decodes backend groups and keeps nullable rawPos', () => {
   assert.throws(() => decodeSenseGroups([{ zh: 'missing' }]));
 });
 
-test('POS display simplifies grammatical suffixes while preserving transitivity', () => {
+test('canonical POS takes precedence over raw grammatical labels', () => {
   assert.equal(displayPos('adverb', 'ADV'), 'adv.');
-  assert.equal(displayPos('verb', 'V-T'), 'vt.'); assert.equal(displayPos('verb', 'V-I'), 'vi.');
+  assert.equal(displayPos('verb', 'V-T'), 'v.'); assert.equal(displayPos('verb', 'V-I'), 'v.');
   for (const code of ['N-COUNT', 'N-UNCOUNT', 'N-VAR', 'N-SING', 'N-PLURAL', 'N-PROPER']) assert.equal(displayPos('noun', code), 'n.');
   for (const code of ['PRON-SING', 'PRON-INDEF', 'PRON-PLURAL']) assert.equal(displayPos('pronoun', code), 'pron.');
   for (const code of ['V-RECIP', 'V-LINK', 'V-ERG']) assert.equal(displayPos('verb', code), 'v.');
-  assert.equal(displayPos('verb', 'V-T/V-I'), 'vt./vi.');
+  assert.equal(displayPos('verb', 'V-T/V-I'), 'v.');
   assert.equal(displayPos('noun', null), 'n.');
 });
 
@@ -75,4 +76,14 @@ test('visual groups preserve order and every definition displays its own known P
   assert.ok(html.indexOf(groups[2]!.zh) < html.indexOf(groups[3]!.zh));
   const originalNumber = renderToStaticMarkup(createElement(SenseGroups, { groups: [{ ...groups[0]!, zh: '1. 原始词典文字' }] }));
   assert.ok(originalNumber.includes('1. 原始词典文字'));
+});
+
+test('deduplicates IDs only, preserves hint order and keeps lemmas separate', () => {
+  const first = region('a', 20, 9, [{ id: 'x', zh: '相同' }, { id: 'y', zh: '相同' }]);
+  first.senses[0]!.providerOrder = 9;
+  const second = region('b', 1, 0, [{ id: 'x', zh: '重复' }, { id: 'z', zh: '保留' }]);
+  const other = { ...second, lemmaKey: 'other' };
+  assert.deepEqual(groupSenses([first, second, other], 0).map(s => s.senseId), ['x', 'y', 'z']);
+  assert.equal(groupSenses([first, second], 0)[0]!.region, first);
+  assert.equal(displayPos('unknown', 'PRON-SING'), '');
 });

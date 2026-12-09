@@ -62,6 +62,7 @@ $env:JAVA_TOOL_OPTIONS = "-Duser.timezone=UTC -Dfile.encoding=UTF-8 `"-Djdk.net.
 终端 A，在根目录加载开发配置后启动后端：
 
 ```powershell
+. ./.local/Load-LocalEnvironment.ps1 dev
 Set-Location backend
 mvn spring-boot:run '-Dspring-boot.run.profiles=dev'
 ```
@@ -86,30 +87,33 @@ npm run dev
 
 迁移只由 Flyway 执行，禁 clean、自动 DDL 和 Mock 数据库回退；已执行 V1～V5 不修改，音频增量使用 V6。JAR 包含 dev／test 的隔离连接模板，凭据由环境提供，必须显式选择单一配置；测试仍仅允许 readict_test。生产部署不在当前范围。
 
-## M02 本机词典底座
+## M02 OALD10 后端词典底座
 
-长期 Node 转换／校验工具见 [工具说明](tools/dictionary-import/README.md)。当前 COL 使用 LOCAL_MVP 有限覆盖范围，不补词；完整质量门槛仍未通过。数据权利 UNVERIFIED、快照／分发 false。详细结果见 [M02 记录](../readict-design/validation/implementation/m02/README.md)。全文包、源文件与秘密不提交。
+正式 Java 校验、导入和查询只支持 `readict-oald10-bundle-1` / `local-oald10`。离线构建见 [OALD10 工具](tools/oald10-import/README.md)，实际实施及复现见[设计仓库 R03-02 记录](../readict-design/validation/implementation/m02/oald10-r03/r03-02/README.md)。COL 词典实现已废弃并移除；`tools/dictionary-import` 仅保留独立音频工具及必要共享模块。旧 COL 包和活动数据集被正式链路拒绝。
 
-后端提供 DictionaryProvider 内部查询，无查词 HTTP 或页面。lookup 返回 FOUND／AMBIGUOUS／NOT_FOUND／UNSUPPORTED_QUERY；未配置与依赖故障另行报错。使用精确词头和有证据的词形映射，保留独立子词条、标签及版本；POS 提示只排序，不消除歧义。切换数据集后缓存按版本隔离。
-
-在 backend/ 执行 `mvn package`，同时生成 Web JAR 和 `readict-backend-0.0.1-SNAPSHOT-dictionary-tool.jar`。离线文件 validate 不启动 Spring 或连接数据库；其他命令按显式 dev／test 配置启动数据库／Flyway，不加载用户认证和 Session，不要求认证 HMAC。
+在 backend/ 执行 `mvn package`，生成 Web JAR 和 `readict-backend-0.0.1-SNAPSHOT-dictionary-tool.jar`。文件 validate 独立运行，不启动 Spring、数据库或 Python；import/inspect/activate 按显式目标环境启动受保护的数据库/Flyway。以下为 dev 操作示例；执行前加载 dev 专用凭据并确认目标数据库，test 验证须显式改用 test 配置。正常启动不导入数据、不清理收藏。
 
 ```powershell
 $readictTool = './target/readict-backend-0.0.1-SNAPSHOT-dictionary-tool.jar'
-$readictBundle = '<已校验的本机完整数据包路径>'
-java -jar $readictTool validate --bundle $readictBundle --allow-local-mvp
-# 数据库命令前加载目标环境的专用 DB_APP_*／DB_MIGRATION_* 凭据。
-java -jar $readictTool import --bundle $readictBundle --allow-local-mvp --spring.profiles.active=dev
-# 中断后对完全相同的包显式增加 --resume；不修改包后覆盖续跑。
+$readictBundle = '<OALD10 完整数据包路径>'
+java -jar $readictTool validate --bundle $readictBundle
+# 加载 dev 专用 DB_APP_* / DB_MIGRATION_* 凭据后执行。
+java -jar $readictTool import --bundle $readictBundle --spring.profiles.active=dev
+# 中断后仅对原包增加 --resume。
 $readictDataset = (Get-Content (Join-Path $readictBundle 'manifest.json') -Raw | ConvertFrom-Json).datasetId
 java -jar $readictTool inspect --dataset $readictDataset --spring.profiles.active=dev
-# 从刚取得的 inspect 结果读取实际 activeVersion 后执行，禁止照抄过期版本。
-java -jar $readictTool activate --dataset $readictDataset --expected-active-version <实际版本> --allow-local-mvp --spring.profiles.active=dev
+# 显式激活前读取实际 activeVersion；导入 READY 不自动激活。
+java -jar $readictTool activate --dataset $readictDataset --expected-active-version <实际版本> --spring.profiles.active=dev
+java -jar $readictTool query --words-file <每行一个查询词的文件> --spring.profiles.active=dev
 ```
 
-逐条确认退出码0再继续。退出码：0成功、2输入／schema错误、3质量／使用范围未允许、4数据库／租约／冲突失败、5内部异常。导入 READY 不自动激活，切换和回退均比较活动版本。相同目标、相同预期版本的重复激活不升版。采样包、诊断包、partial目录始终不可导入；--allow-local-mvp 不能绕过其他校验。
+退出码：0 成功，2 输入/schema 错误，3 质量门槛失败，4 数据库/租约/身份/活动版本冲突，5 内部异常。激活使用 CAS，相同目标及实际版本的重复操作不升版；不提供 COL 回退。query 使用独立只读事务，不迁移数据库。
 
-普通测试使用自建夹具，不依赖真实词典；MySQL IT 使用 readict_test，覆盖回滚、续跑、租约、切换及缓存。真实 COL 只用于本机单独验收，不能把自建夹具通过当作真实词典质量证明。
+Provider 同时保留精确词头及可信形态，全部独立记录按后端数组顺序展示，不按释义数量择一。`FOUND`/`AMBIGUOUS` 表示可信身份；仅参考导航时为 `NOT_FOUND` + `resultKind=REFERENCE_ONLY`，相关 regions 的 identityConfirmed/favoritable 均为 false，不生成收藏 draft 或 lookupId。无候选为 `NOT_FOUND` + `NONE`；非法选词沿用 `UNSUPPORTED_QUERY`。posHint 只作同层稳定排序，不消除其他候选。缓存按 datasetId/queryKey 隔离。
+
+普通 `mvn test` 不连接数据库。`mvn -Pmysql-it verify` 只允许 readict_test，覆盖分批事务、租约、所有导入阶段恢复、CAS 和缓存。真实全量验证显式提供 `-Doald10.bundle=<包目录>`、`-Doald10.corpus=<R03-01 corpus-results.json>`、`-Doald10.database.report=<本机输出文件>`；正式包、报告原文和环境放在忽略目录。
+
+R03-03 已完成界面、收藏和独立音频适配。当前默认词典为 OALD10，不提供 COL 回退；正式切换结果见[执行总结](../readict-design/validation/implementation/m02/oald10-r03/r03-04/README.md)。
 
 ## A02 本机音频底座
 
@@ -126,7 +130,7 @@ java -jar $readictTool audio-activate --dataset <音频数据集UUID> --expected
 
 `audio-validate` 不启动 Spring 或数据库。其余音频子命令不加载 MVC、Session 或账号后台任务，不需要认证 HMAC。默认完整范围校验；`--allow-local-subset` 仅允许有明细的本机缺陷隔离策略。退出码沿用词典工具：0成功、2输入、3质量／策略、4数据库／租约／版本冲突、5内部错误。失败保留旧活动版本，回退使用同样的版本条件切换，不自动删除旧 READY 媒体。
 
-`AudioCatalog.find` 是独立内部接口，按实际展示词头返回录音、口音及音频版本，不改变 COL 音标或文字查询结果。鉴权播放为 `GET/HEAD /api/v1/dictionary/audio/{audioId}`，支持单段 Range、ETag 和 If-Range；认证检查先于条件请求。未登录401、非法标识400、不可访问资源404、未配置或读取故障503。音频目录和导入不提供 HTTP 入口。正式卡片播放已由 M05 接入；机器解码和浏览器媒体事件不替代人工试听。数据权利仍 UNVERIFIED，不允许快照或分发。
+`AudioCatalog.find` 是独立内部接口，按实际展示词头返回录音、口音及音频版本，不依赖词典的规范化版本。鉴权播放为 `GET/HEAD /api/v1/dictionary/audio/{audioId}`，支持单段 Range、ETag 和 If-Range；认证检查先于条件请求。未登录401、非法标识400、不可访问资源404、未配置或读取故障503。音频目录和导入不提供 HTTP 入口。正式卡片播放已由 M05 接入；机器解码和浏览器媒体事件不替代人工试听。数据权利仍 UNVERIFIED，不允许快照或分发。
 
 本轮按 MVP 使用：导入冻结清单，媒体逐文件核验后直接发布至私有目录，READY 复用发布结果并核对数据库计数；启用复用 READY 校验结果并检查计数及活动版本，播放时校验实际摘要。完整复验、存储巡检和断电恢复后置，未声称全面验收；独立 `audio-validate` 仍可按需执行完整媒体校验。
 
@@ -166,7 +170,7 @@ mvn -Pmysql-it verify
 
 ## CR-0006 查词卡片与单词收藏
 
-查词卡片按 COL 原生 sense 组显示 `rawPos` 与完整中文释义，默认三组、更多释义在固定位置的卡片内向下展开并内部滚动；标题使用 lemma，仅真实词形变化显示原文词形。点击父页面或 EPUB iframe 空白关闭，卡内操作、Esc、X 保留。
+查词卡片按 OALD10 后端顺序显示规范词性与完整中文义项，默认三组、更多释义在固定位置的卡片内向下展开并内部滚动；标题使用 lemma，仅真实词形变化显示原文词形。点击父页面或 EPUB iframe 空白关闭，卡内操作、Esc、X 保留。
 
 收藏为两态：未收藏／已收藏；首次收藏只保存当前经来源校验的一句附属例句，跨书／跨句再次遇到同 lemma 不追加、不覆盖首义快照；再次点击直接取消整个单词及附属例句，无二次确认。`/favorites` 为紧凑单词列表，最多三组（窄屏两组）释义、真实音标、独立发音、详情和直接取消；详情显示完整真实释义、全部历史附属例句和静态书名，不提供原文跳转、句子视图或语境计数。
 
@@ -208,3 +212,23 @@ V10 将 `favorite_word_context` 定位列删除，仅保留句子、词面、句
 `GET /api/v1/favorites` 兼容缺省/空 `q`，非空返回400；旧非搜索游标保持兼容。`POST /api/v1/translations` 新增 `kind=FAVORITE_EXAMPLE`，请求只包含固定语言及 `favoriteSource:{favoriteId,exampleId}`，不传书籍或正文；需要Session、CSRF和UUID幂等键。服务端从当前用户拥有的例句快照取原文，不要求原书仍存在，返回前复核归属。已有合法译文直接展示，新译文只即时显示，不自动保存到例句；不新增迁移或开启持久化。
 
 验证、真实页面截图、单次供应商外呼及材料缺口见[UX-U05实施记录](../readict-design/validation/implementation/ux-u05/2026-12-01/README.md)。最终视觉待用户评审；测试库音频未配置，不将错误分支检查描述为真实录音试听通过。
+
+
+### M02-Q01 E03 离线身份与映射实验
+
+此项为已结束的 COL 离线实验，相关工具及特殊身份规则已于 R03-04 删除；历史研究保留在[Q01-04 报告](../readict-design/validation/implementation/m02/coverage-q01-04-e03-2026-12-03/README.md)。
+
+诊断额外输出 edges.jsonl 和 resolution-index.jsonl；audit-mappings 使用同一组件索引，额外输出 decisions.jsonl、aliases.jsonl，分别报告解析、身份和映射采用。关系-only组件保留原始证据，不代表已批准独立lemma；待解决的词性/义项范围不能作为全组件映射发布。无正式包、数据库导入或收藏迁移。
+
+### M02-R03-01 OALD10 离线构建
+
+正式离线工具位于 [tools/oald10-import](tools/oald10-import/README.md)，输入已解包 OALD10，固定依赖并生成新版数据包；提供 Python 自校验、独立 Java 测试校验和冻结样本验证。不连接数据库，不导入或激活数据集，不清理收藏；Java 生产查询及正式 dev 切换已在 R03-02—04 完成，旧 COL 入口已删除。实际构建、质量数据和限制见[设计仓库执行记录](../readict-design/validation/implementation/m02/oald10-r03/README.md)。
+
+
+### M02-R03-03 OALD10 界面、收藏与独立音频
+
+查词响应按后端数组顺序保留同一 lemma 的全部独立义项。参考导航可浏览和播放相关词条录音，不提供收藏身份；可信候选缺少回执时只读。收藏详情保留同一主体的全部可信释义，列表仍显示两个，不能通过导航或歧义原文匹配自动取消其他候选的收藏。
+
+音频按自身 manifest 的 `normalizeVersion` 捕获一次快照，包含未配置状态；不再依赖词典的规范化版本。现有 `col-normalize-v1` 只作为已知音频包算法标识保留。录音格式、音频包与媒体接口不变。
+
+真实 test 应用验收入口为 `backend` 的显式 `Oald10ApplicationIT` 与 `frontend/e2e/oald10.mjs`；需要本机已验证的完整音频包、OALD10 READY 数据集、Playwright 和 Chrome。测试使用新建的私有媒体目录、it_ 账号、合成 EPUB 与独立 Vite 端口，核对数据库身份及 CAS 后恢复活动指针。普通测试不运行它、不调用外部模型。实际结果、参数、环境边界及 R03-04 条件见[执行记录](../readict-design/validation/implementation/m02/oald10-r03/r03-03/README.md)。本阶段不执行 dev 切换和历史数据清理。

@@ -4,7 +4,12 @@ import type { SelectionSource } from '../reader/engine/selection';
 import { favoriteApi } from './api';
 import type { FavoriteState } from './model';
 
-export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, translationId, compact = false }: { lookupId?: string; senseId?: string; source: SelectionSource; lemma: string; bookId?: string; translationId?: string | null; compact?: boolean }) {
+type FavoriteButtonProps = {
+  source: SelectionSource; lemma: string; translationId?: string | null; compact?: boolean;
+} & ({ lookupId: string; senseId: string; bookId?: string }
+  | { lookupId?: never; senseId?: never; bookId: string });
+
+export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, translationId, compact = false }: FavoriteButtonProps) {
   const [state, setState] = useState<FavoriteState | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -23,7 +28,6 @@ export function FavoriteButton({ lookupId, senseId, source, lemma, bookId, trans
     setState(null); setError(''); setPending(false);
     const load = lookupId && senseId
       ? favoriteApi.state(lookupId, senseId, controller.signal)
-        .catch(() => bookId ? favoriteApi.stateSource(bookId, source, controller.signal) : Promise.reject(new Error('收藏状态暂不可用')))
       : favoriteApi.stateSource(bookId!, source, controller.signal);
     void load.then(value => { if (!controller.signal.aborted && mounted.current) setState(value); })
       .catch(caught => { if (!controller.signal.aborted && mounted.current) setError(caught instanceof Error ? caught.message : '收藏状态暂不可用'); });

@@ -33,51 +33,26 @@ export function activeLemma(regions: LookupRegion[], activeIndex: number): Looku
   return regions[activeIndex] ?? regions[0];
 }
 
-/**
- * The source dictionary contains duplicate source records for some headwords. Pick one source
- * record for a lemma: the one containing the most senses, with the lowest sourceOrdinal as a
- * deterministic tie-breaker. Then keep every region in that record, in dictionary order.
- */
-export function groupSenses(regions: LookupRegion[], activeIndex: number): SenseGroup[] {
+/** Response array order is the display order; only identical sense IDs collapse. */
+export function groupSenses(regions: LookupRegion[], activeIndex: number): LookupSenseGroup[] {
   const active = activeLemma(regions, activeIndex);
   if (!active) return [];
-  const sameLemma = regions.filter(region => region.lemmaKey === active.lemmaKey);
-  const bySource = new Map<number, LookupRegion[]>();
-  for (const region of sameLemma) {
-    const list = bySource.get(region.sourceOrdinal) ?? [];
-    list.push(region);
-    bySource.set(region.sourceOrdinal, list);
-  }
-  let selected: LookupRegion[] = [];
-  let selectedSenses = -1;
-  let selectedOrdinal = Number.POSITIVE_INFINITY;
-  for (const [ordinal, sourceRegions] of bySource) {
-    const senses = sourceRegions.reduce((sum, region) => sum + region.senses.length, 0);
-    if (senses > selectedSenses || (senses === selectedSenses && ordinal < selectedOrdinal)) {
-      selected = sourceRegions;
-      selectedSenses = senses;
-      selectedOrdinal = ordinal;
-    }
-  }
   const seen = new Set<string>();
-  const groups: SenseGroup[] = [];
-  selected
-    .slice()
-    .sort((a, b) => a.sectionOrder - b.sectionOrder || a.componentOrder - b.componentOrder)
-    .forEach(region => {
-      region.senses
-        .slice()
-        .sort((a, b) => a.providerOrder - b.providerOrder)
-        .forEach(sense => {
-          if (!sense.senseId || seen.has(sense.senseId)) return;
-          seen.add(sense.senseId);
-          groups.push({ senseId: sense.senseId, pos: sense.pos, rawPos: sense.rawPos, zh: sense.zh });
-        });
-    });
-  return groups;
+  return regions.filter(region => region.lemmaKey === active.lemmaKey).flatMap(region =>
+    region.senses.filter(sense => {
+      if (seen.has(sense.senseId)) return false;
+      seen.add(sense.senseId); return true;
+    }).map(sense => ({ ...sense, region })));
 }
 
-/** Groups saved by the backend already have the source-record selection applied. */
+export interface LookupSenseGroup extends SenseGroup { region: LookupRegion }
+
+export function preferredPhonetic(region: LookupRegion | undefined) {
+  return ['en-GB', 'unknown', 'en-US'].flatMap(accent =>
+    region?.phonetics.filter(item => item.accent === accent && item.ipa.trim()) ?? [])[0];
+}
+
+/** Backend favorite groups already follow response display order. */
 export function decodeSenseGroups(value: unknown): SenseGroup[] {
   if (!Array.isArray(value)) throw new Error('INVALID_SENSE_GROUPS');
   return value.map(item => {
@@ -107,12 +82,11 @@ export function displayPos(pos: string, rawPos: string | null): string {
     PHRASE: 'phr.', 'PHRASAL VERB': 'phr. v.', 'PHRASAL-VB': 'phr. v.', ABBR: 'abbr.',
   };
   const normalize = (value: string) => value.trim().toUpperCase().replace(/\.$/, '');
+  if (known[normalize(pos)]) return known[normalize(pos)];
   if (raw) {
     const code = normalize(raw);
     if (known[code]) return known[code];
-    // COL suffixes describe grammar (e.g. PRON-SING, N-VAR, V-RECIP).
-    const family = /^(N|NOUN|V|VERB|ADJ|ADV|PRON|PREP|CONJ|DET|AUX|INTERJ)-[A-Z][A-Z-]*$/.exec(code)?.[1];
-    if (family) return known[family]!;
+
   }
   return known[normalize(pos)] ?? '';
 }

@@ -24,6 +24,7 @@ public class FavoriteRepository {
 
     public Map<String,Object> word(UUID user,UUID favorite,boolean lock) { return mapper.word(new Object[]{bytes(user),bytes(favorite),lock}); }
     public Map<String,Object> lemma(UUID user,String lemma,boolean lock) { return mapper.lemma(new Object[]{bytes(user),lemma,lock}); }
+    public List<Map<String,Object>> surfaceLemmas(Object... args) { return mapper.surfaceLemmas(args); }
     public Map<String,Object> formEvidence(Object... args) { return mapper.formEvidence(args); }
     public int insertWord(Object... args) { return mapper.insertWord(args); }
     public int insertExample(Object... args) { return mapper.insertExample(args); }

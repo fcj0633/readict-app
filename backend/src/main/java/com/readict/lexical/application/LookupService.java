@@ -65,7 +65,9 @@ public class LookupService {
 
         List<JsonNode> regions = new ArrayList<>();
         String audioError = null;
-        String audioDatasetId = null;
+        AudioCatalog.Snapshot audioSnapshot = null;
+        try { audioSnapshot = audio.snapshot(); }
+        catch (DictionaryFailure error) { audioError = audioCode(error); }
         Map<String, PronunciationView> pronunciationsByWord = new HashMap<>();
         if (result.regions() != null) {
             for (JsonNode original : result.regions()) {
@@ -78,10 +80,8 @@ public class LookupService {
                     pronunciations = pronunciationsByWord.get(headword);
                 } else {
                     try {
-                        AudioCatalog.Pronunciations audioValue = audioDatasetId == null
-                                ? audio.find(headword, dataset.normalizationVersion())
-                                : audio.findInDataset(headword, dataset.normalizationVersion(), audioDatasetId);
-                        if (audioValue.audioDatasetId() != null) audioDatasetId = audioValue.audioDatasetId();
+                        if (audioSnapshot == null) throw new DictionaryFailure(audioError);
+                        AudioCatalog.Pronunciations audioValue = audio.findInSnapshot(headword, audioSnapshot);
                         pronunciations = pronunciation(audioValue);
                     } catch (DictionaryFailure error) {
                         audioError = audioError == null ? audioCode(error) : audioError;
@@ -103,14 +103,12 @@ public class LookupService {
             List<String> senseIds = new ArrayList<>();
             List<LookupReceiptStore.FavoriteDraft> favorites = new ArrayList<>();
             for (JsonNode region : regions) {
+                if (!region.path("identityConfirmed").asBoolean() || !region.path("favoritable").asBoolean() || "NAVIGATION".equals(region.path("matchKind").asString())) continue;
                 entryIds.add(region.path("entryId").asString());
                 for (JsonNode sense : region.path("senses")) {
                     senseIds.add(sense.path("senseId").asString());
                     String lemmaKey = region.path("lemmaKey").asString();
-                    String ipa = null;
-                    for (JsonNode phonetic : region.path("phonetics")) {
-                        if (!phonetic.path("ipa").asString().isBlank()) { ipa = phonetic.path("ipa").asString(); break; }
-                    }
+                    String ipa = com.readict.lexical.core.PhoneticSelection.ipa(region);
                     favorites.add(new LookupReceiptStore.FavoriteDraft(sense.path("senseId").asString(),
                             region.path("entryKey").asString(), sense.path("senseKey").asString(),
                             region.path("lemma").asString(region.path("headword").asString()),
@@ -131,7 +129,7 @@ public class LookupService {
             pronunciations = pronunciationsByWord.get(headword);
         }
         return new LookupResponse(lookupId, expiresAt, result.status(), result.queryKey(), dataset,
-                result.resolvedLemmaKey(), entry, List.copyOf(regions), source, pronunciations, audioError, null);
+                result.resolvedLemmaKey(), entry, List.copyOf(regions), source, pronunciations, audioError, null, result.resultKind());
     }
 
     private static PronunciationView pronunciation(AudioCatalog.Pronunciations value) {

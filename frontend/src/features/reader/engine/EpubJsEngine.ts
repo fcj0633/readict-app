@@ -2,7 +2,7 @@ import ePub from 'epubjs';
 import type { Book, Contents, Location, Rendition } from 'epubjs';
 import { boundaryOffset, passageSegments, collectBlocks, globalOffsetOf, locate, rangeForGlobal, verifyBlocks, type BlockText } from './blocks';
 import { buildQuote, findQuote, quoteMatches } from './anchor';
-import { wordAt, sentenceAt, sentenceWordRange, quoteParts, type TextSelection } from './selection';
+import { wordFragments, wordAt, sentenceAt, sentenceWordRange, quoteParts, type TextSelection } from './selection';
 import { themeRules } from './preferences';
 import type {
   ReaderEngine, ReaderEngineOptions, ReaderEvent, ReaderPreferences, ReadingAnchor,
@@ -44,6 +44,7 @@ export class EpubJsEngine implements ReaderEngine {
   private generation = 0;
   private suppress = 0;
   private disposed = false;
+  private relocationSequence = 0;
   private lastLocation: Location | null = null;
   private lastAnchorValue: ReadingAnchor | null = null;
   private lastRelocatedAt = 0;
@@ -150,6 +151,7 @@ export class EpubJsEngine implements ReaderEngine {
   invalidateSelection(): void {
     this.selectionGeneration++;
     for (const cancel of this.selectionCancels) cancel();
+    this.host.querySelector('iframe')?.contentDocument?.getSelection()?.removeAllRanges();
   }
 
   async next(): Promise<void> { await this.navigate('next'); }
@@ -168,7 +170,30 @@ export class EpubJsEngine implements ReaderEngine {
     }
   }
 
-  anchor(): ReadingAnchor | null { return this.lastAnchorValue; }
+  anchor(): ReadingAnchor | null {
+    const location = this.lastLocation;
+    if (location && this.suppress === 0 && location.start.cfi !== this.lastAnchorValue?.cfi) {
+      return { artifactId: this.manifest.artifactId, artifactHash: this.manifest.artifactHash,
+        pipelineVersion: this.manifest.pipelineVersion, spineHref: this.mapSpineHref(location.start.href) ?? location.start.href,
+        cfi: location.start.cfi };
+    }
+    return this.lastAnchorValue;
+  }
+
+  async stableAnchor(): Promise<ReadingAnchor | null> {
+    const deadline = performance.now() + STABLE_MAX_MS;
+    while (!this.disposed && (this.navigating || this.pendingDirection) && performance.now() < deadline) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    }
+    await this.waitStable(this.generation);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const sequence = this.relocationSequence, location = this.lastLocation;
+      if (!location || this.disposed) return this.anchor();
+      const anchor = await this.buildAnchor(location);
+      if (sequence === this.relocationSequence) { this.lastAnchorValue = anchor; return anchor; }
+    }
+    return this.anchor();
+  }
 
   currentSpine(): { href: string; index: number } | null {
     const href = this.currentHref();
@@ -237,6 +262,7 @@ export class EpubJsEngine implements ReaderEngine {
   private onRelocated(location: Location, generation: number): void {
     if (this.disposed || generation !== this.generation) return;
     this.selectionGeneration++;
+    this.relocationSequence++;
     this.lastLocation = location;
     this.lastRelocatedAt = performance.now();
     if (this.suppress > 0) return;
@@ -246,12 +272,13 @@ export class EpubJsEngine implements ReaderEngine {
 
   private async publishStable(generation: number): Promise<void> {
     if (this.disposed || generation !== this.generation || this.suppress > 0) return;
+    const sequence = this.relocationSequence;
     const location = this.lastLocation;
     if (!location) return;
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     if (this.disposed || generation !== this.generation || this.suppress > 0) return;
     const anchor = await this.buildAnchor(location);
-    if (this.disposed || generation !== this.generation) return;
+    if (this.disposed || generation !== this.generation || sequence !== this.relocationSequence) return;
     this.lastAnchorValue = anchor;
     const href = this.currentHref() ?? '';
     this.emit({
@@ -468,10 +495,6 @@ export class EpubJsEngine implements ReaderEngine {
     if (!sentence) return null;
     const wordRange = rangeForGlobal(root, block.globalStart + word.start, block.globalStart + word.end);
     if (!wordRange) return null;
-    const rect = wordRange.getBoundingClientRect();
-    if (!(clientX >= rect.left - 2 && clientX <= rect.right + 2 && clientY >= rect.top - 2 && clientY <= rect.bottom + 2)) {
-      return null;
-    }
     const sentenceRange = rangeForGlobal(root, block.globalStart + sentence.start, block.globalStart + sentence.end);
     const contents = this.contents();
     const wordCfi = contents?.cfiFromRange(wordRange);
@@ -480,15 +503,15 @@ export class EpubJsEngine implements ReaderEngine {
     const iframe = this.host.querySelector('iframe');
     if (!iframe) return null;
     const frame = iframe.getBoundingClientRect();
+    const fragments = wordFragments(Array.from(wordRange.getClientRects()).map(r => ({
+      left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
+    })), clientX, clientY, frame);
+    if (!fragments) return null;
     const surface = block.text.slice(word.start, word.end);
     const sentenceText = block.text.slice(sentence.start, sentence.end);
     return {
       contextKind: sentence.kind === 'FRAGMENT' ? 'fragment' : 'sentence',
-      rect: {
-        left: frame.left + rect.left, top: frame.top + rect.top,
-        right: frame.left + rect.right, bottom: frame.top + rect.bottom,
-        width: rect.width, height: rect.height,
-      },
+      ...fragments,
       source: {
         artifactId: this.manifest.artifactId,
         spineHref: href,
@@ -511,7 +534,7 @@ export class EpubJsEngine implements ReaderEngine {
     let previousHeight = 0;
     let pendingAnchor: ReadingAnchor | null = null;
     const handler = () => {
-      pendingAnchor ??= this.lastAnchorValue;
+      pendingAnchor ??= this.anchor();
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (this.disposed || !this.rendition) return;

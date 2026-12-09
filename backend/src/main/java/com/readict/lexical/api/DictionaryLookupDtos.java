@@ -36,5 +36,5 @@ public final class DictionaryLookupDtos {
                                  DatasetView dataset, String resolvedLemmaKey, JsonNode entry,
                                  List<JsonNode> regions, SourceView source,
                                  PronunciationView pronunciations, String audioError,
-                                 Object favoriteState) {}
+                                 Object favoriteState,String resultKind) {}
 }

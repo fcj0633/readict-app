@@ -1,89 +1,119 @@
 package com.readict.lexical.core;
 
-import static com.readict.lexical.core.DictionaryJson.*;
 import java.io.*;
-import java.nio.*;
 import java.nio.charset.*;
 import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
+import static com.readict.lexical.core.DictionaryJson.*;
 
-/** Standalone validator; has no Spring or database dependency. */
+/** Production OALD10 contract validation. No Spring, database or Python installation required. */
 public final class BundleValidator {
-    public static final List<String> FILES=List.of("entries.jsonl","senses.jsonl","forms.jsonl","dispositions.jsonl","issues.jsonl","quality-report.json");
-    public record Validated(Path root, JsonNode manifest) {}
-    private record Entry(long source, String key, int senses) {}
-    public static void rows(Path file, Consumer<JsonNode> action) {
-        try(var in=new BufferedInputStream(Files.newInputStream(file),65536)) {
-            var bytes=new ByteArrayOutputStream(); int c; boolean first=true;
-            while((c=in.read())!=-1) {
-                if(first) {check(c!=0xef,"BOM_REJECTED");first=false;}
-                if(c==10) { check(bytes.size()>0,"EMPTY_LINE"); var decoder=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT); String s=decoder.decode(ByteBuffer.wrap(bytes.toByteArray())).toString();check(!s.contains("\r"),"CR_REJECTED"); JsonNode node;try{node=parse(s);}catch(RuntimeException e){throw new DictionaryFailure("INVALID_JSON_OR_UTF8");} shape(node);action.accept(node);bytes.reset(); }
-                else { check(bytes.size()<512*1024,"LINE_BUDGET");bytes.write(c); }
-            }
-            check(bytes.size()==0,"FINAL_LF_REQUIRED");
-        } catch(RuntimeException e) {throw e;} catch(Exception e) {throw new DictionaryFailure("INVALID_JSON_OR_UTF8");}
-    }
-    private static void shape(JsonNode n){
-        if(n.isNumber())check(n.isIntegralNumber()&&n.canConvertToLong()&&n.asLong()>=0&&n.asLong()<=9007199254740991L,"INTEGER_INVALID");
-        if(n.isObject())for(String key:n.propertyNames()){
-            var child=n.path(key);if(key.equals("sourceRange")&&!child.isNull()) {fields(child,"startOffset","endOffset","unit");long a=number(child,"startOffset"),b=number(child,"endOffset");check(child.path("unit").asText().equals("UTF16_CODE_UNIT")&&b>=a&&b<=2*1024*1024,"SOURCE_RANGE_INVALID");}shape(child);
-        }else if(n.isArray())for(var child:n)shape(child);
-    }
-    private static JsonNode single(Path p) { List<JsonNode> r=new ArrayList<>();rows(p,r::add);check(r.size()==1,"SINGLE_OBJECT_REQUIRED");return r.getFirst(); }
-    private static Path safe(Path root,String name) throws IOException {
-        check(FILES.contains(name)||name.equals("manifest.json"),"PATH_INVALID"); Path p=root.resolve(name);check(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&!Files.isSymbolicLink(p)&&p.toRealPath().equals(p),"PATH_INVALID");return p;
-    }
-    private static void fields(JsonNode n,String...allowed) {var set=Set.of(allowed);for(String k:n.propertyNames())check(set.contains(k),"UNKNOWN_FIELD");}
-    private static boolean flag(JsonNode node,String name,boolean expected){return node.path(name).isBoolean()&&node.path(name).asBoolean()==expected;}
-    private static String text(JsonNode n,String k,int max) {var v=n.path(k);check(v.isString(),"FIELD_INVALID");String s=v.asText();check(s.codePointCount(0,s.length())<=max,"FIELD_TOO_LONG");return s;}
-    private static long number(JsonNode n,String k) {var v=n.path(k);check(v.isIntegralNumber()&&v.canConvertToLong()&&v.asLong()>=0,"INTEGER_INVALID");return v.asLong();}
-    private static String digestFile(Path p) throws Exception {MessageDigest d=MessageDigest.getInstance("SHA-256");try(var in=Files.newInputStream(p)){byte[]b=new byte[65536];int n;while((n=in.read(b))>0)d.update(b,0,n);}return HexFormat.of().formatHex(d.digest());}
-    public Validated validate(Path input,boolean allow) {
+    public static final List<String> FILES=List.of("entries.jsonl","senses.jsonl","forms.jsonl","quality-report.json");
+    static final Set<String> POS=Set.of("noun","verb","adjective","adverb","pronoun","preposition","conjunction","determiner","interjection","auxiliary","number","unknown");
+    static final Map<String,Set<String>> TAGS=Map.of("noun",Set.of("NNS","NNPS"),"verb",Set.of("VBD","VBN","VBG","VBZ"),"auxiliary",Set.of("VBD","VBN","VBG","VBZ"),"adjective",Set.of("JJR","JJS"),"adverb",Set.of("RBR","RBS"));
+    static final String SCHEMA="readict-oald10-bundle-1";
+    static final int LINE=512*1024;
+    static void fields(JsonNode n,String names){Set<String> actual=new HashSet<>();n.propertyNames().forEach(actual::add);check(n.isObject()&&actual.equals(Set.of(names.split(" "))),"OALD_FIELDS");}
+    static String str(JsonNode n,String key,int max){JsonNode v=n.path(key);check(v.isString()&&!v.asText().isEmpty()&&v.asText().codePointCount(0,v.asText().length())<=max,"OALD_STRING:"+key);return v.asText();}
+    static long num(JsonNode n,String key){JsonNode v=n.path(key);check(v.isIntegralNumber()&&v.canConvertToLong()&&v.asLong()>=0&&v.asLong()<=Integer.MAX_VALUE,"OALD_NUMBER:"+key);return v.asLong();}
+    static String fileHash(Path p)throws Exception{MessageDigest d=MessageDigest.getInstance("SHA-256");try(InputStream in=Files.newInputStream(p)){byte[]b=new byte[1024*1024];int n;while((n=in.read(b))!=-1)d.update(b,0,n);}return HexFormat.of().formatHex(d.digest());}
+    static JsonNode read(Path p)throws Exception{List<JsonNode> values=new ArrayList<>();rows(p,values::add);check(values.size()==1,"OALD_SINGLE_OBJECT");return values.getFirst();}
+    public static void rows(Path p,Consumer<JsonNode> action){
         try {
-            Path root=input.toAbsolutePath().normalize().toRealPath();check(!root.getFileName().toString().endsWith(".partial")&&!Files.exists(root.resolve(".partial")),"PARTIAL_BUNDLE");
-            JsonNode m=single(safe(root,"manifest.json"));fields(m,"schemaVersion","diagnosticOnly","usageProfile","adoptionPolicy","source","datasetVersion","converterVersion","parserVersion","normalizationVersion","rulesVersion","identityHash","datasetId","counts","files","contentHash","quality","rights");
-            check(m.path("schemaVersion").asText().equals("readict-col-bundle-2")&&m.path("diagnosticOnly").isBoolean()&&!m.path("diagnosticOnly").asBoolean(),"SCHEMA_OR_DIAGNOSTIC_INVALID");
-            check(allow&&m.path("usageProfile").asText().equals("LOCAL_MVP")&&m.path("adoptionPolicy").asText().equals("col-local-mvp-v1"),"LOCAL_MVP_OPT_IN_REQUIRED");
-            check(m.path("normalizationVersion").asText().equals("col-normalize-v1")&&m.path("rulesVersion").asText().equals("col-extract-r4"),"VERSION_UNSUPPORTED");
-            var src=m.path("source");String mdx=text(src,"mdxSha256",64);check(mdx.matches("[a-f0-9]{64}"),"SOURCE_HASH"); Object mdd=src.path("mddSha256").isNull()?null:text(src,"mddSha256",64);check(mdd==null||mdd.toString().matches("[a-f0-9]{64}"),"SOURCE_HASH");
-            check(hash(Arrays.asList("readict-col-source-1",mdx,mdd)).equals(src.path("sourceHash").asText()),"SOURCE_HASH");
-            var tuple=List.of(m.path("schemaVersion").asText(),src.path("sourceHash").asText(),text(m,"datasetVersion",64),text(m,"converterVersion",64),text(m,"parserVersion",64),text(m,"normalizationVersion",64),text(m,"rulesVersion",64));
-            String identity=hash(tuple); check(identity.equals(m.path("identityHash").asText())&&uuid(identity).toString().equals(m.path("datasetId").asText()),"IDENTITY_MISMATCH");
-            List<Object> content=new ArrayList<>();check(m.path("files").size()==FILES.size(),"FILE_WHITELIST");long total=0;
-            for(int i=0;i<FILES.size();i++) {var f=m.path("files").get(i);String name=f.path("name").asText();check(name.equals(FILES.get(i)),"FILE_WHITELIST");Path p=safe(root,name);long size=Files.size(p);total+=size;check(size<=1024L*1024*1024&&total<=1024L*1024*1024,"BUNDLE_BUDGET");check(number(f,"sizeBytes")==size&&digestFile(p).equals(f.path("sha256").asText()),"FILE_HASH_MISMATCH");long[] lines={0};rows(p,n->lines[0]++);check(lines[0]==number(f,"lineCount"),"LINE_COUNT");content.add(List.of(name,size,f.path("sha256").asText()));}
-            check(hash(content).equals(m.path("contentHash").asText())&&m.path("quality").path("reportSha256").asText().equals(m.path("files").get(5).path("sha256").asText()),"CONTENT_HASH");
-            Map<String,Entry> entries=new HashMap<>();Map<Long,long[]> bySource=new HashMap<>();Map<Long,String[]> sourceMeta=new HashMap<>();Set<String> entryKeys=new HashSet<>();
-            rows(root.resolve(FILES.get(0)),e->{
-                fields(e,"entryId","entryKey","sourceOrdinal","indexKey","sectionOrder","componentOrder","parentEntryKey","headword","lemmaKey","lemmaMethod","phonetics","sourceRecordHash","sourceRange","notes","references");
-                long source=number(e,"sourceOrdinal"),section=number(e,"sectionOrder"),component=number(e,"componentOrder");check(section<=Integer.MAX_VALUE&&component<=Integer.MAX_VALUE,"INTEGER_INVALID");String key=text(e,"entryKey",80),id=text(e,"entryId",36),head=text(e,"headword",128);text(e,"indexKey",1024);
-                check(id.equals(identity(List.of("entry-v2",m.path("datasetId").asText(),source,section,component,e.path("indexKey").asText())).toString())&&key.equals("s"+source+":r"+section+":c"+component)&&entryKeys.add(key)&&!entries.containsKey(id),"ENTRY_IDENTITY");
-                check(normalize(head).equals(e.path("lemmaKey").asText())&&e.path("lemmaMethod").asText().equals("EXACT_HEADWORD")&&e.path("sourceRecordHash").asText().matches("[a-f0-9]{64}")&&e.path("phonetics").isArray()&&e.path("notes").isArray()&&e.path("references").isArray(),"ENTRY_INVALID");
-                String[] meta={e.path("indexKey").asText(),e.path("sourceRecordHash").asText()};check(!sourceMeta.containsKey(source)||Arrays.equals(sourceMeta.get(source),meta),"SOURCE_METADATA_MISMATCH");sourceMeta.put(source,meta);entries.put(id,new Entry(source,key,0));bySource.computeIfAbsent(source,x->new long[2])[0]++;
-            });
-            Set<String> senseIds=new HashSet<>();long[] senses={0};
-            rows(root.resolve(FILES.get(1)),s->{fields(s,"senseId","entryId","senseKey","pos","rawPos","zh","providerOrder","sourceLabel","labels","sourceRange","boundaryEvidence");String id=text(s,"entryId",36);Entry e=entries.get(id);check(e!=null,"SENSE_REFERENCE");long order=number(s,"providerOrder");String sid=text(s,"senseId",36);
-                check(order==e.senses&&s.path("senseKey").asText().equals("p"+order)&&identity(List.of("sense-v1",id,order)).toString().equals(sid)&&senseIds.add(sid),"SENSE_IDENTITY");check(!text(s,"zh",10000).isBlank()&&Set.of("noun","verb","adjective","adverb","pronoun","preposition","conjunction","determiner","interjection","unknown").contains(text(s,"pos",32))&&s.path("labels").isArray(),"SENSE_INVALID");
-                entries.put(id,new Entry(e.source,e.key,e.senses+1));bySource.get(e.source)[1]++;senses[0]++;
-            });check(!entries.isEmpty()&&entries.values().stream().allMatch(e->e.senses>0),"EMPTY_ENTRY");
-            Map<Long,Long> formOrigins=new HashMap<>();Set<String> formKeys=new HashSet<>();long[] forms={0};
-            rows(root.resolve(FILES.get(2)),f->{fields(f,"surfaceKey","entryId","relation","evidence","priority");String surface=text(f,"surfaceKey",128);check(surface.equals(normalize(surface))&&entries.containsKey(f.path("entryId").asText())&&Set.of("INFLECTION","REDIRECT").contains(f.path("relation").asText())&&f.path("evidence").isArray()&&!f.path("evidence").isEmpty()&&formKeys.add(json(List.of(surface,f.path("entryId").asText(),f.path("relation").asText()))),"FORM_INVALID");JsonNode previous=null;for(var evidence:f.path("evidence")){long origin=number(evidence,"sourceOrdinal");check(Set.of("MDX_REDIRECT","COL_EXPLICIT_REFERENCE","COL_EXPLICIT_ENGLISH_FORM","COL_EXPLICIT_FORM_TABLE").contains(evidence.path("ruleId").asText())&&(evidence.path("region").isNull()||evidence.path("region").isIntegralNumber()),"EVIDENCE_INVALID");formOrigins.merge(origin,1L,Long::sum);if(previous!=null){long a=number(previous,"sourceOrdinal"),b=number(evidence,"sourceOrdinal");check(a<=b,"EVIDENCE_ORDER");if(a==b){long ar=previous.path("region").isNull()?-1:previous.path("region").asLong(),br=evidence.path("region").isNull()?-1:evidence.path("region").asLong();check(ar<=br,"EVIDENCE_ORDER");if(ar==br)check(previous.path("ruleId").asText().compareTo(evidence.path("ruleId").asText())<=0,"EVIDENCE_ORDER");}}previous=evidence;}check(number(f,"priority")== (f.path("relation").asText().equals("INFLECTION")?10:20),"PRIORITY_INVALID");forms[0]++;});
-            long[] counts=new long[5];Set<Long> failed=new HashSet<>();
-            rows(root.resolve(FILES.get(3)),d->{fields(d,"sourceOrdinal","indexKey","sourceRecordHash","outcome","entryCount","senseCount","formCount","issueCodes");long ordinal=number(d,"sourceOrdinal");check(ordinal==counts[0]++,"DISPOSITION_COVERAGE");long generated=number(d,"formCount");check(generated==formOrigins.getOrDefault(ordinal,0L)&&(Set.of("ENTRY","ALIAS").contains(d.path("outcome").asText())||generated==0),"FORM_SOURCE_COUNT");formOrigins.remove(ordinal);counts[4]+=generated;if(sourceMeta.containsKey(ordinal))check(Arrays.equals(sourceMeta.get(ordinal),new String[]{d.path("indexKey").asText(),d.path("sourceRecordHash").asText()})&&d.path("outcome").asText().equals("ENTRY"),"SOURCE_METADATA_MISMATCH");long[]c=bySource.getOrDefault(ordinal,new long[2]);check(c[0]==number(d,"entryCount")&&c[1]==number(d,"senseCount"),"DISPOSITION_COUNTS");String outcome=d.path("outcome").asText();switch(outcome){case "ENTRY","ALIAS"->counts[1]++;case "SKIP"->{counts[2]++;check(c[0]==0,"SKIP_INVALID");}case "FAIL"->{counts[3]++;failed.add(ordinal);check(c[0]==0&&d.path("issueCodes").isArray()&&!d.path("issueCodes").isEmpty(),"QUARANTINE_INVALID");}default->throw new DictionaryFailure("DISPOSITION_INVALID");}});
-            check(formOrigins.isEmpty()&&bySource.keySet().stream().allMatch(n->n<counts[0]),"SOURCE_COVERAGE");Set<Long> errors=new HashSet<>();
-            rows(root.resolve(FILES.get(4)),i->{long o=number(i,"sourceOrdinal");check(o<counts[0]&&Set.of("ERROR","WARNING").contains(i.path("severity").asText()),"ISSUE_INVALID");if(i.path("severity").asText().equals("ERROR")){check(failed.contains(o),"INCLUDED_BLOCKING_ERROR");errors.add(o);}});check(errors.containsAll(failed),"FAIL_WITHOUT_ERROR");
-            String[] cn={"sourceTotal","sourceSucceeded","sourceSkipped","sourceFailed"};var mc=m.path("counts");for(int i=0;i<4;i++)check(number(mc,cn[i])==counts[i],"COUNT_MISMATCH");check(number(mc,"entryCount")==entries.size()&&number(mc,"senseCount")==senses[0]&&number(mc,"formCount")==forms[0]&&number(mc,"formGenerated")==counts[4]&&number(mc,"formGenerated")-number(mc,"formDeduplicated")==forms[0],"COUNT_MISMATCH");
-            var q=single(root.resolve(FILES.get(5)));check(q.path("counts").equals(mc)&&q.path("schemaVersion").asText().equals("readict-col-quality-2")&&q.path("usageProfile").asText().equals("LOCAL_MVP")&&q.path("adoptionPolicy").asText().equals("col-local-mvp-v1")&&flag(q,"localMvpEligible",true)&&flag(q,"releaseEligible",false)&&flag(m.path("quality"),"localMvpEligible",true)&&flag(m.path("quality"),"releaseEligible",false),"QUALITY_INVALID");
-            var rights=m.path("rights");check(rights.path("status").asText().equals("UNVERIFIED")&&flag(rights,"snapshotAllowed",false)&&flag(rights,"distributionAllowed",false),"RIGHTS_INVALID");
-            return new Validated(root,m);
-        }catch(DictionaryFailure e){throw e;}catch(Exception e){throw new DictionaryFailure("BUNDLE_INVALID");}
+        try(InputStream in=new BufferedInputStream(Files.newInputStream(p))){ByteArrayOutputStream b=new ByteArrayOutputStream();int c;while((c=in.read())!=-1){if(c==10){check(b.size()>0,"OALD_EMPTY_LINE");String s=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(b.toByteArray())).toString();check(!s.startsWith("\ufeff")&&s.indexOf('\r')<0,"OALD_FRAMING");JsonNode n;try{n=parse(s);}catch(DictionaryFailure e){throw e;}catch(RuntimeException e){throw new DictionaryFailure("INVALID_JSON_OR_UTF8");}check(n.isObject(),"OALD_OBJECT");action.accept(n);b.reset();}else{check(b.size()<LINE,"OALD_LINE_BUDGET");b.write(c);}}check(b.size()==0,"OALD_FINAL_LF");}
+        } catch(RuntimeException e){throw e;} catch(Exception e){throw new DictionaryFailure("INVALID_JSON_OR_UTF8");}
     }
-    /** Freeze first, validate the frozen bytes, import only these bytes. */
-    public Frozen freeze(Path input,boolean allow) {
-        Path dir=null;try {Path root=input.toAbsolutePath().normalize().toRealPath();check(!root.getFileName().toString().endsWith(".partial")&&!Files.exists(root.resolve(".partial")),"PARTIAL_BUNDLE");dir=Files.createTempDirectory("readict-dictionary-");List<String> all=new ArrayList<>(FILES);all.add("manifest.json");long total=0;for(String n:all){Path p=safe(root,n);total+=Files.size(p);check(total<=1024L*1024*1024+512*1024,"BUNDLE_BUDGET");Files.copy(p,dir.resolve(n));}return new Frozen(validate(dir,allow));}catch(RuntimeException|IOException e){if(dir!=null)remove(dir);if(e instanceof DictionaryFailure d)throw d;throw new DictionaryFailure("BUNDLE_FREEZE_FAILED");}
+    static JsonNode resource(String name)throws Exception{try(var in=BundleValidator.class.getResourceAsStream("/lexical/oald10/"+name)){check(in!=null,"OALD_RESOURCE_MISSING");return parse(new String(in.readAllBytes(),StandardCharsets.UTF_8));}}
+    static boolean supported(JsonNode m){return m.path("schemaVersion").asText().equals(SCHEMA)&&m.path("provider").asText().equals("local-oald10")&&m.path("normalizationVersion").asText().equals("lexical-normalize-v1")&&m.path("converterVersion").asText().equals("oald10-import-1.0.2")&&m.path("morphologyVersion").asText().equals("lemminflect-0.2.3-corroborated-v1")&&m.path("rulesVersion").asText().equals("oald10-structure-v3")&&m.path("policyVersion").asText().equals("oald10-policy-v1")&&m.path("quality").path("technicalEligible").asBoolean();}
+    static void sha(String v){check(v.matches("[a-f0-9]{64}"),"OALD_SHA256");}
+    static void locator(JsonNode n){fields(n,"bank row ownerPath sequence recordHash");check(str(n,"bank",80).matches("term_bank_[1-9][0-9]*\\.json"),"OALD_LOCATOR");num(n,"row");num(n,"sequence");check(n.path("ownerPath").isString()&&n.path("ownerPath").asText().length()<=1024,"OALD_OWNER");sha(str(n,"recordHash",64));}
+    static List<Object> entryTuple(String dataset,JsonNode loc){return List.of("oald10-entry-v1",dataset,loc.path("bank").asText(),loc.path("row").asLong(),loc.path("ownerPath").asText());}
+    static List<Object> senseTuple(String entry,String path){return List.of("oald10-sense-v1",entry,path);}
+    static List<Object> tuples(JsonNode files){List<Object> result=new ArrayList<>();for(JsonNode f:files)result.add(List.of(f.path("name").asText(),f.path("sizeBytes").asLong(),f.path("sha256").asText()));return result;}
+    static final class Entry {String key;JsonNode locator;long senses;Set<String> pos=new HashSet<>(),paths=new HashSet<>();Entry(String k){key=k;}}
+    public record Validated(Path root, JsonNode manifest) {}
+    public Validated validate(Path input) {
+        try {
+        Path root=input.toAbsolutePath().normalize();
+        check(!root.getFileName().toString().endsWith(".partial")&&!Files.exists(root.resolve(".partial")),"PARTIAL_BUNDLE");
+        check(Files.isDirectory(root)&&!Files.isSymbolicLink(root)&&root.toAbsolutePath().normalize().equals(root.toRealPath()),"OALD_ROOT");Set<String> names=new HashSet<>();long bytes=0;
+        try(var stream=Files.list(root)){for(Path p:stream.toList()){check(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&!Files.isSymbolicLink(p),"OALD_SYMLINK");names.add(p.getFileName().toString());bytes+=Files.size(p);}}
+        Set<String> expected=new HashSet<>(FILES);expected.add("manifest.json");check(names.equals(expected),"OALD_FILES");check(bytes<=1024L*1024*1024,"OALD_BUNDLE_BUDGET");check(Files.size(root.resolve("manifest.json"))<=LINE,"OALD_MANIFEST_BUDGET");
+        BundleSchema schema=new BundleSchema(resource("schema.json"));JsonNode m=read(root.resolve("manifest.json"));schema.validate("manifest",m);fields(m,"schemaVersion provider source datasetVersion converterVersion normalizationVersion morphologyVersion rulesVersion identityHash datasetId counts files contentHash quality policyVersion");
+        check(m.path("schemaVersion").asText().equals(SCHEMA)&&m.path("provider").asText().equals("local-oald10")&&m.path("converterVersion").asText().equals("oald10-import-1.0.2")&&m.path("normalizationVersion").asText().equals("lexical-normalize-v1")&&m.path("morphologyVersion").asText().equals("lemminflect-0.2.3-corroborated-v1")&&m.path("rulesVersion").asText().equals("oald10-structure-v3")&&m.path("policyVersion").asText().equals("oald10-policy-v1"),"OALD_VERSION");
+        check(str(m,"datasetVersion",64).matches("[\\x21-\\x7e]+"),"OALD_RELEASE");
+        JsonNode source=m.path("source");fields(source,"files sourceHash packageRevision packageMetadata versionStatus bankCount bankRows");
+        List<String> sourceNames=new ArrayList<>();Set<Integer> banks=new TreeSet<>();
+        for(JsonNode f:source.path("files")){fields(f,"name sizeBytes sha256");String name=str(f,"name",80);check(name.matches("(?:index|(?:term|tag|term_meta)_bank_[1-9][0-9]*)\\.json"),"OALD_SOURCE_PATH");num(f,"sizeBytes");sha(str(f,"sha256",64));sourceNames.add(name);if(name.startsWith("term_bank_"))banks.add(Integer.parseInt(name.substring(10,name.length()-5)));}
+        check(sourceNames.equals(sourceNames.stream().distinct().sorted().toList()),"OALD_SOURCE_ORDER");check(banks.size()==num(source,"bankCount"),"OALD_BANK_COUNT");int bn=1;for(int b:banks)check(b==bn++,"OALD_BANK_SEQUENCE");
+        check(sourceNames.contains("index.json")&&!banks.isEmpty()&&source.path("packageMetadata").path("format").isIntegralNumber()&&source.path("packageMetadata").path("format").asInt()==3&&source.path("versionStatus").asText().equals("PACKAGE_DECLARATION"),"OALD_SOURCE_METADATA");
+        Map<String,Long> offsets=new HashMap<>();long sourceRows=0;Set<String> rowNames=new HashSet<>();source.path("bankRows").propertyNames().forEach(rowNames::add);
+        check(rowNames.equals(banks.stream().map(b->"term_bank_"+b+".json").collect(java.util.stream.Collectors.toSet())),"OALD_BANK_ROWS");
+        for(int b:banks){String name="term_bank_"+b+".json";offsets.put(name,sourceRows);sourceRows+=num(source.path("bankRows"),name);}
+        check(hash(tuples(source.path("files"))).equals(source.path("sourceHash").asText()),"OALD_SOURCE_HASH");
+        List<Object> identityTuple=List.of(SCHEMA,source.path("sourceHash").asText(),m.path("datasetVersion").asText(),m.path("converterVersion").asText(),m.path("normalizationVersion").asText(),m.path("morphologyVersion").asText(),m.path("rulesVersion").asText());
+        check(hash(identityTuple).equals(m.path("identityHash").asText())&&identity(identityTuple).toString().equals(m.path("datasetId").asText()),"OALD_DATASET_ID");
+        check(m.path("files").isArray()&&m.path("files").size()==FILES.size(),"OALD_PAYLOAD_FILES");int fi=0;
+        for(JsonNode f:m.path("files")){fields(f,"name sizeBytes sha256");String name=FILES.get(fi++);check(f.path("name").asText().equals(name)&&num(f,"sizeBytes")==Files.size(root.resolve(name))&&fileHash(root.resolve(name)).equals(f.path("sha256").asText()),"OALD_PAYLOAD_HASH");}
+        fields(m.path("quality"),"technicalEligible");check(hash(tuples(m.path("files"))).equals(m.path("contentHash").asText())&&m.path("quality").path("technicalEligible").isBoolean()&&m.path("quality").path("technicalEligible").asBoolean(),"OALD_CONTENT_HASH");
+        Map<String,Entry> entries=new HashMap<>();Set<String> entryKeys=new HashSet<>(),locators=new HashSet<>();Set<Long> includedRows=new HashSet<>();long[]order={-1,-1};
+        Map<String,String> sourceRecords=new HashMap<>();
+        rows(root.resolve("entries.jsonl"),e->{schema.validate("entry",e);fields(e,"entryId entryKey headword lemmaKey sourceOrdinal sectionOrder componentOrder lemmaMethod phonetics sourceLocator");JsonNode loc=e.path("sourceLocator");locator(loc);sourceConsistency(sourceRecords,loc);check(sourceNames.contains(loc.path("bank").asText())&&validPointer(loc.path("ownerPath").asText())&&loc.path("ownerPath").asText().startsWith("/definitions/"),"OALD_ENTRY_LOCATOR");
+            long a=num(e,"sourceOrdinal"),b=num(e,"sectionOrder");includedRows.add(a);check(a>order[0]||(a==order[0]&&b>order[1]),"OALD_ENTRY_ORDER");order[0]=a;order[1]=b;check(num(e,"componentOrder")==0,"OALD_COMPONENT");
+            String bank=loc.path("bank").asText();check(loc.path("row").asLong()<source.path("bankRows").path(bank).asLong()&&a==offsets.get(bank)+loc.path("row").asLong(),"OALD_SOURCE_ORDINAL");
+            String key=str(e,"lemmaKey",128),id=str(e,"entryId",36);check(normalize(str(e,"headword",128)).equals(key)&&e.path("lemmaMethod").asText().equals("SOURCE_HEADWORD"),"OALD_NORMALIZE");
+            check(identity(entryTuple(m.path("datasetId").asText(),loc)).toString().equals(id)&&e.path("entryKey").asText().equals("s"+a+":o"+b),"OALD_ENTRY_ID");
+            check(!entries.containsKey(id)&&entryKeys.add(str(e,"entryKey",80))&&locators.add(json(entryTuple("",loc))),"OALD_ENTRY_DUPLICATE");
+            check(e.path("phonetics").isArray(),"OALD_PHONETICS");for(JsonNode p:e.path("phonetics")){fields(p,"ipa accent");str(p,"ipa",1024);check(Set.of("unknown","en-GB","en-US").contains(p.path("accent").asText()),"OALD_ACCENT");}Entry entry=new Entry(key);entry.locator=loc;entries.put(id,entry);});
+        Set<String> senseIds=new HashSet<>(),finished=new HashSet<>();String[]current={null};
+        rows(root.resolve("senses.jsonl"),s->{schema.validate("sense",s);fields(s,"senseId entryId senseKey providerOrder pos rawPos zh definitionEn examples labels translationSources sourceLocator");String id=str(s,"entryId",36);check(entries.containsKey(id),"OALD_SENSE_ORPHAN");Entry e=entries.get(id);if(!id.equals(current[0])){check(!finished.contains(id),"OALD_SENSE_ENTRY_ORDER");if(current[0]!=null)finished.add(current[0]);current[0]=id;}
+            fields(s.path("sourceLocator"),"sensePath");String path=str(s.path("sourceLocator"),"sensePath",2048);check(validPointer(path)&&owned(path,e.locator.path("ownerPath").asText()),"OALD_SENSE_PATH");String sid=str(s,"senseId",36);check(sid.equals(identity(senseTuple(id,path)).toString())&&senseIds.add(sid)&&e.paths.add(path),"OALD_SENSE_ID");
+            check(num(s,"providerOrder")==e.senses&&s.path("senseKey").asText().equals("p"+e.senses),"OALD_SENSE_ORDER");String pos=str(s,"pos",32);check(POS.contains(pos),"OALD_POS");check(s.path("rawPos").isString()&&s.path("rawPos").asText().length()<=128,"OALD_RAW_POS");
+            String zh=str(s,"zh",65535);check(zh.getBytes(StandardCharsets.UTF_8).length<=65535&&zh.codePoints().anyMatch(c->(c>=0x3400&&c<=0x9fff)||(c>=0x20000&&c<=0x3134f)),"OALD_CHINESE");
+            if(!s.path("definitionEn").isNull())str(s,"definitionEn",65535);for(String k:List.of("examples","labels","translationSources")){check(s.path(k).isArray(),"OALD_ARRAY");for(JsonNode v:s.path(k))check(v.isString()&&!v.asText().isEmpty()&&v.asText().length()<=65535,"OALD_ARRAY_TEXT");}check(!s.path("translationSources").isEmpty(),"OALD_TRANSLATION_SOURCE");e.pos.add(pos);e.senses++;});
+        check(!entries.isEmpty()&&entries.values().stream().allMatch(e->e.senses>0),"OALD_ENTRY_NO_SENSE");
+        Set<String> formIds=new HashSet<>();String[]previousForm={null};
+        rows(root.resolve("forms.jsonl"),f->{schema.validate("form",f);fields(f,"surfaceKey entryId relation priority evidence identityConfirmed");String id=str(f,"entryId",36);check(entries.containsKey(id),"OALD_FORM_ORPHAN");Entry e=entries.get(id);String surface=str(f,"surfaceKey",128),relation=str(f,"relation",32);check(normalize(surface).equals(surface)&&!surface.equals(e.key),"OALD_FORM_KEY");String fk=surface+'\0'+id+'\0'+relation;
+            check(formIds.add(fk)&&(previousForm[0]==null||previousForm[0].compareTo(fk)<0),"OALD_FORM_ORDER");previousForm[0]=fk;
+            check(Set.of("INFLECTION","REDIRECT","NAVIGATION").contains(relation)&&f.path("identityConfirmed").isBoolean()&&f.path("identityConfirmed").asBoolean()==relation.equals("INFLECTION"),"OALD_FORM_IDENTITY");
+            check(f.path("evidence").isArray()&&!f.path("evidence").isEmpty(),"OALD_EVIDENCE");int priority=100;String previous=null;
+            for(JsonNode ev:f.path("evidence")){String kind=str(ev,"kind",64),pos=str(ev,"pos",32);check(POS.contains(pos),"OALD_EVIDENCE_POS");String enc=json(ev);check(previous==null||previous.compareTo(enc)<0,"OALD_EVIDENCE_ORDER");previous=enc;
+                if(kind.equals("LEMMINFLECT")){fields(ev,"kind pos version lemma tags");check(ev.path("version").asText().equals("0.2.3")&&ev.path("lemma").asText().equals(e.key)&&relation.equals("INFLECTION"),"OALD_LIBRARY_EVIDENCE");check(ev.path("tags").isArray()&&!ev.path("tags").isEmpty(),"OALD_TAGS");List<String> tags=new ArrayList<>();for(JsonNode tag:ev.path("tags")){check(tag.isString()&&TAGS.getOrDefault(pos,Set.of()).contains(tag.asText()),"OALD_INFLECTION_TAG");tags.add(tag.asText());}check(tags.equals(tags.stream().distinct().sorted().toList()),"OALD_TAG_ORDER");}
+                else{fields(ev,"kind pos sourceLocator");check(Set.of("SOURCE_NAVIGATION","SOURCE_INFLECTION","SOURCE_FORM_NOTICE","SOURCE_NOUN_PLURAL").contains(kind),"OALD_SOURCE_EVIDENCE");check(!kind.equals("SOURCE_NOUN_PLURAL")||pos.equals("noun"),"OALD_NATIVE_PLURAL_POS");check(!kind.equals("SOURCE_INFLECTION")||pos.equals("verb"),"OALD_NATIVE_VERB_POS");JsonNode loc=ev.path("sourceLocator");sourceConsistency(sourceRecords,loc);fields(loc,"bank row ownerPath sequence recordHash nodePath");check(sourceNames.contains(loc.path("bank").asText()),"OALD_EVIDENCE_BANK");check(loc.path("bank").asText().matches("term_bank_[1-9][0-9]*\\.json"),"OALD_EVIDENCE_BANK");long row=num(loc,"row");check(row<num(source.path("bankRows"),loc.path("bank").asText()),"OALD_EVIDENCE_ROW");num(loc,"sequence");sha(str(loc,"recordHash",64));check(loc.path("ownerPath").isString()&&loc.path("ownerPath").asText().length()<=1024,"OALD_EVIDENCE_OWNER");check(validPointer(str(loc,"nodePath",2048))&&(loc.path("ownerPath").asText().isEmpty()||validPointer(loc.path("ownerPath").asText())&&owned(loc.path("nodePath").asText(),loc.path("ownerPath").asText())),"OALD_EVIDENCE_PATH");}
+                if(relation.equals("INFLECTION")){check(!kind.equals("SOURCE_NAVIGATION")&&!pos.equals("unknown")&&e.pos.contains(pos),"OALD_INFLECTION_POS");priority=Math.min(priority,kind.equals("LEMMINFLECT")?20:10);}else{check(relation.equals("NAVIGATION"),"OALD_REDIRECT_NO_ALIAS_EVIDENCE");priority=30;}}
+            check(num(f,"priority")==priority,"OALD_PRIORITY");});
+        JsonNode counts=m.path("counts"),q=read(root.resolve("quality-report.json"));schema.validate("quality",q);fields(counts,"sourceRows rowsWithEntry entries senses forms");fields(q,"schemaVersion counts inputHash diagnostics relations technicalEligible converterVersion rulesVersion morphologyResources");check(q.path("counts").equals(counts)&&q.path("schemaVersion").asText().equals(SCHEMA)&&q.path("inputHash").asText().equals(source.path("sourceHash").asText())&&q.path("technicalEligible").asBoolean(),"OALD_QUALITY");
+        check(q.path("morphologyResources").equals(resource("resource-lock.json"))&&q.path("converterVersion").asText().equals(m.path("converterVersion").asText())&&q.path("rulesVersion").asText().equals(m.path("rulesVersion").asText()),"OALD_QUALITY_LOCK");
+        for(String k:List.of("diagnostics","relations")){check(q.path(k).isObject(),"OALD_QUALITY_DIAGNOSTICS");for(String name:q.path(k).propertyNames())num(q.path(k),name);}
+        check(num(counts,"sourceRows")==sourceRows,"OALD_SOURCE_ROW_COUNT");
+        check(num(counts,"entries")==entries.size()&&num(counts,"senses")==senseIds.size()&&num(counts,"forms")==formIds.size()&&num(counts,"rowsWithEntry")==includedRows.size()&&num(counts,"sourceRows")>=num(counts,"rowsWithEntry"),"OALD_COUNTS");
+        return new Validated(root,m);
+        } catch(DictionaryFailure e){throw e;} catch(Exception e){throw new DictionaryFailure("BUNDLE_INVALID");}
     }
-    public record Frozen(Validated bundle) implements AutoCloseable {public void close(){remove(bundle.root);}}
-    private static void remove(Path root){try(var walk=Files.walk(root)){for(Path p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}catch(IOException e){throw new DictionaryFailure("STAGING_CLEANUP_FAILED");}}
+
+    static void sourceConsistency(Map<String,String> records,JsonNode loc){String key=loc.path("bank").asText()+":"+loc.path("row").asLong(),value=json(List.of(loc.path("sequence").asLong(),loc.path("recordHash").asText()));String prior=records.putIfAbsent(key,value);check(prior==null||prior.equals(value),"OALD_SOURCE_RECORD_CONFLICT");}
+    static boolean validPointer(String value){return value.matches("/definitions/(?:0|[1-9][0-9]*)(?:/(?:content|0|[1-9][0-9]*))*");}
+    static boolean owned(String child,String owner){return child.equals(owner)||child.startsWith(owner+"/");}
+    public Frozen freeze(Path input){
+        Path staging=null;
+        try {
+            Path root=input.toAbsolutePath().normalize();
+            check(Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS)&&root.equals(root.toRealPath()),"OALD_ROOT");
+            check(!root.getFileName().toString().endsWith(".partial")&&!Files.exists(root.resolve(".partial")),"PARTIAL_BUNDLE");
+            Set<String> expected=new HashSet<>(FILES);expected.add("manifest.json");
+            try(var paths=Files.list(root)){check(paths.map(p->p.getFileName().toString()).collect(java.util.stream.Collectors.toSet()).equals(expected),"OALD_FILES");}
+            staging=Files.createTempDirectory("readict-oald10-").toRealPath();long total=0;
+            for(String name:expected){Path source=root.resolve(name);check(Files.isRegularFile(source,LinkOption.NOFOLLOW_LINKS)&&!Files.isSymbolicLink(source)&&source.equals(source.toRealPath()),"OALD_PATH");
+                try(var in=Files.newInputStream(source,LinkOption.NOFOLLOW_LINKS);var out=Files.newOutputStream(staging.resolve(name),StandardOpenOption.CREATE_NEW)){
+                    byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){total+=n;check(total<=1024L*1024*1024,"OALD_BUNDLE_BUDGET");out.write(buffer,0,n);}
+                }
+            }
+            return new Frozen(validate(staging));
+        }catch(Exception e){if(staging!=null)remove(staging);if(e instanceof DictionaryFailure d)throw d;throw new DictionaryFailure("BUNDLE_FREEZE_FAILED");}
+    }
+    public record Frozen(Validated bundle) implements AutoCloseable {public void close(){remove(bundle.root());}}
+    private static void remove(Path root){try(var paths=Files.walk(root)){for(Path p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}catch(IOException e){throw new DictionaryFailure("STAGING_CLEANUP_FAILED");}}
 }

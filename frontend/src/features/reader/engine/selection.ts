@@ -23,6 +23,7 @@ export interface SelectionSource {
 export interface TextSelection {
   source: SelectionSource;
   rect: SelectionRect;
+  rects: SelectionRect[];
   contextKind: 'sentence' | 'fragment';
 }
 
@@ -81,3 +82,13 @@ export function isLowSurrogate(code: number): boolean { return code >= 0xdc00 &&
 export interface PassageSegment { blockId: string; start: number; end: number }
 export interface PassageSource { artifactId: string; spineHref: string; segments: PassageSegment[]; text: string }
 export interface PassageSelection { source: PassageSource; rect: SelectionRect }
+
+/** Retain each painted word fragment; a multiline bounding box includes unrelated whitespace. */
+export function wordFragments(rects: readonly SelectionRect[], x: number, y: number, frame: { left: number; top: number }) {
+  const visible = rects.filter(r => r.width > 0 && r.height > 0);
+  const hit = visible.find(r => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2);
+  if (!hit) return null;
+  const translate = (r: SelectionRect): SelectionRect => ({ ...r, left: frame.left + r.left, right: frame.left + r.right,
+    top: frame.top + r.top, bottom: frame.top + r.bottom });
+  return { rect: translate(hit), rects: visible.map(translate) };
+}

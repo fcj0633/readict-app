@@ -3,7 +3,7 @@ import { createWriteStream } from 'node:fs';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { ParserAdapter, fingerprint, sha256, parserVersion } from '../parser-adapter.mjs';
-import { strictJson } from '../bundle.mjs';
+import { strictJson } from '../json-lines.mjs';
 import { parseMapping, literalResourceKey } from './mapping.mjs';
 
 export const audioConverterVersion='readict-audio-converter-4';
