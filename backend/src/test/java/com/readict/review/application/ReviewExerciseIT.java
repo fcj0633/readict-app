@@ -484,7 +484,12 @@ class ReviewExerciseIT {
             assertThat(prompt.path("phase").asText()).isEqualTo(phase);
             assertThat(prompt.path("favoriteId").asText()).isEqualTo(favorite.toString());
             assertThat(prompt.has("correctOptionId") || prompt.has("senses")).isFalse();
-            if ("N2".equals(phase)) assertThat(prompt.path("context").path("exampleId").asText()).isEqualTo(example.toString());
+            if ("N2".equals(phase)) {
+                assertThat(prompt.path("context").path("exampleId").asText()).isEqualTo(example.toString());
+                assertThat(prompt.path("headword").isNull()).isTrue();
+            } else {
+                assertThat(prompt.path("headword").asText()).isEqualTo("fragile");
+            }
             var feedback = reveal(browser, group, prompt, true);
             if ("N2".equals(phase)) {
                 assertThat(feedback.path("examples").get(0).path("exampleId").asText()).isEqualTo(example.toString());

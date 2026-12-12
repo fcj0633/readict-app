@@ -218,7 +218,7 @@ public class ReviewExerciseService {
         return new Prompt(exercise.id(), exercise.taskId(), exercise.groupId(), exercise.favoriteId(),
                 exercise.phase(), type, exercise.status(), Long.toString(exercise.slotRevision()),
                 Long.toString(exercise.attemptRevision()), Long.toString(exercise.answerRevision()),
-                context == null ? null : frozen.headword(), context == null ? null : frozen.ipa(), options, context);
+                context == null ? frozen.headword() : null, context == null ? frozen.ipa() : null, options, context);
     }
 
     /** RV-DEV-06 reads this only after its own ownership, current slot, version and eligibility checks. */

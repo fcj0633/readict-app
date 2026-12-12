@@ -4,7 +4,8 @@ let csrf: { token: string; headerName: string } | undefined;
 let csrfRequest: Promise<void> | undefined;
 let epoch = 0;
 export function discardCsrf() { epoch++; csrf = undefined; csrfRequest = undefined; }
-async function read(response: Response): Promise<unknown> {
+async function read(response: Response, signal?: AbortSignal | null): Promise<unknown> {
+  signal?.throwIfAborted();
   if (response.status === 204 && response.ok) return undefined;
   const content = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
   if (content !== 'application/json' && content !== 'application/problem+json') throw new ApiError(response.status, 'INVALID_RESPONSE', '服务响应无法识别', undefined, true);
@@ -13,6 +14,7 @@ async function read(response: Response): Promise<unknown> {
     if (error instanceof Error && error.name === 'AbortError') throw error;
     throw new ApiError(response.status, 'INVALID_RESPONSE', '服务响应无法识别', undefined, true);
   }
+  signal?.throwIfAborted();
   if (!response.ok) {
     const requestId = object(body) && typeof body.requestId === 'string' ? body.requestId : undefined;
     const code = object(body) && typeof body.code === 'string' && /^[A-Z_]{1,64}$/.test(body.code) ? body.code : 'HTTP_ERROR';
@@ -27,7 +29,7 @@ async function send(path: string, init: RequestInit): Promise<unknown> {
   let response: Response;
   try { response = await fetch('/api/v1' + path, { ...init, credentials: 'same-origin' }); }
   catch (error) { if (error instanceof Error && error.name === 'AbortError') throw error; throw new ApiError(0, 'NETWORK_ERROR', '网络连接中断，请检查后重试', undefined, true); }
-  return read(response);
+  return read(response, init.signal);
 }
 export async function loadCsrf(): Promise<void> {
   if (csrf) return;

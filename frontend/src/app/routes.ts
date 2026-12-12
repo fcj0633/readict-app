@@ -17,6 +17,9 @@ export function safeReturnTo(raw: string | null): string {
     return from && url.searchParams.getAll('from').length === 1 && parseReaderPath(from)
       ? '/favorites?' + new URLSearchParams({ from }) : '/favorites';
   }
+  if (['/review', '/review/new', '/review/due'].includes(path)) return path;
+  const summary = /^\/review\/summary\/([^/]+)$/.exec(path);
+  if (summary && UUID.test(summary[1])) return path;
   if (parseReaderPath(path)) return path;
   return '/books';
 }

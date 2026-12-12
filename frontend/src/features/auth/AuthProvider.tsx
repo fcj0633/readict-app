@@ -20,7 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const expired = () => clear(); window.addEventListener('readict-session-expired', expired);
     const bus = new BroadcastChannel('readict-account'); channel.current = bus;
-    bus.onmessage = event => { if (event.data?.kind === 'settings') { if (event.data.userId === userRef.current) setRevision(n => n + 1); } else { setRevision(n => n + 1); void refresh(); } };
+    bus.onmessage = event => { if (event.data?.kind === 'settings') { if (event.data.userId === userRef.current) setRevision(n => n + 1); } else { discardCsrf(); setState({ status: 'checking' }); setRevision(n => n + 1); void refresh(); } };
     void refresh();
     return () => { generation.current++; controller.current?.abort(); window.removeEventListener('readict-session-expired', expired); bus.close(); };
   }, [clear, refresh]);

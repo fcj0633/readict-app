@@ -7,6 +7,7 @@ const emptyPlayback: PlaybackState = { audioId: null, status: 'idle' };
 
 /** One shared player for the favorite list and its detail dialog. */
 export function useFavoriteAudio(preference: string) {
+  const [accent, setAccent] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>(emptyPlayback);
   const [loadingWord, setLoadingWord] = useState<string | null>(null);
   const [activeWord, setActiveWord] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export function useFavoriteAudio(preference: string) {
     request.current = controller;
     currentWord.current = wordId;
     setActiveWord(wordId);
+    setAccent(null);
     setLoadingWord(wordId);
     setErrors(value => { const next = { ...value }; delete next[wordId]; return next; });
     try {
@@ -67,6 +69,7 @@ export function useFavoriteAudio(preference: string) {
       if (!selected) {
         throw new Error(value.status === 'notConfigured' ? '音频未配置' : value.status === 'missing' ? '暂无录音' : '暂无可播放录音');
       }
+      setAccent(selected.accent);
       playerInstance().play(selected.audioId, next => {
         if (currentWord.current === wordId) setPlayback(next);
       });
@@ -81,5 +84,5 @@ export function useFavoriteAudio(preference: string) {
     }
   }
 
-  return { playback, loadingWord, activeWord, errors, play, stop };
+  return { accent, playback, loadingWord, activeWord, errors, play, stop };
 }
