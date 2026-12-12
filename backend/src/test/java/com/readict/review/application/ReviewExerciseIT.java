@@ -85,6 +85,7 @@ class ReviewExerciseIT {
     @Autowired ReviewWriteCoordinator coordinator;
     @Autowired ReviewCommandExecutor commands;
     @Autowired GroupEligibility eligibility;
+    @Autowired LongTermPlans plans;
     @Autowired FavoriteReviewLifecycle favoriteLifecycle;
     @MockitoSpyBean ReviewQuestionFactory factory;
     @MockitoSpyBean ReviewRepository reviews;
@@ -282,7 +283,7 @@ class ReviewExerciseIT {
         var prompt = exercises.current(user, group).prompt();
         assertThat(prompt.options()).hasSize(4);
         var freshProcess = new ReviewExerciseService(reviews, coordinator, commands, groupTx, groups, eligibility,
-                materials, new ReviewQuestionFactory(new ReviewOptionIndex(lexicon)), lexicon, tx);
+                materials, new ReviewQuestionFactory(new ReviewOptionIndex(lexicon)), lexicon, plans, tx);
         assertThat(freshProcess.current(user, group).prompt()).isEqualTo(prompt);
         String json = JsonMapper.builder().build().writeValueAsString(prompt);
         assertThat(json).doesNotContain("correctOptionId", "sourceLemma", "sourceSenseIds", "answerSenseIds", "seed");

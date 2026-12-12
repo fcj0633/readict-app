@@ -55,6 +55,29 @@ public class ReviewRepository {
         return mapper.findPlan(userId, favoriteId);
     }
 
+    public void insertPlan(ReviewRows.Plan plan) {
+        requireUpdated(mapper.insertPlan(plan));
+    }
+
+    /** Compare both versions. A completion advances generation, a repair preserves it. */
+    public void updatePlan(ReviewRows.Plan plan, long expectedGeneration, long expectedRevision) {
+        if (plan.generation() < expectedGeneration || plan.generation() - expectedGeneration > 1
+                || plan.revision() <= expectedRevision) throw new IllegalArgumentException("Invalid plan replacement");
+        requireUpdated(mapper.updatePlan(plan, expectedGeneration, expectedRevision));
+    }
+
+    public ReviewRows.Event findEvent(UUID userId, UUID eventId) {
+        return mapper.findEvent(userId, eventId);
+    }
+
+    public ReviewRows.Event findGeneratedPlanEvent(UUID userId, UUID favoriteId, long generation) {
+        return mapper.findGeneratedPlanEvent(userId, favoriteId, generation);
+    }
+
+    public ReviewRows.Event findLatestPlanEvent(UUID userId, UUID favoriteId) {
+        return mapper.findLatestPlanEvent(userId, favoriteId);
+    }
+
     public ReviewRows.Group findGroup(UUID userId, UUID groupId) {
         return mapper.findGroup(userId, groupId);
     }

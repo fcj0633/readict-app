@@ -275,6 +275,43 @@
       AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
   </select>
 
+  <insert id="insertPlan">
+    INSERT INTO review_plan (<include refid="planColumns"/>)
+    VALUES (#{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.generation}, #{row.modelVersion}, #{row.duePolicyVersion},
+      #{row.stability}, #{row.difficulty}, #{row.modelState}, #{row.modelStep,jdbcType=INTEGER}, #{row.modelCardId},
+      #{row.lastReviewAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{row.rawDueAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{row.actualDueAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{row.lastCompletionEventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.revision}, #{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler})
+  </insert>
+
+  <update id="updatePlan">
+    UPDATE review_plan
+    SET generation=#{row.generation}, model_version=#{row.modelVersion}, due_policy_version=#{row.duePolicyVersion},
+      stability=#{row.stability}, difficulty=#{row.difficulty}, model_state=#{row.modelState},
+      model_step=#{row.modelStep,jdbcType=INTEGER}, model_card_id=#{row.modelCardId},
+      last_review_at=#{row.lastReviewAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, raw_due_at=#{row.rawDueAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, actual_due_at=#{row.actualDueAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      last_completion_event_id=#{row.lastCompletionEventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, revision=#{row.revision}, updated_at=#{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id=#{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id=#{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND generation=#{expectedGeneration} AND revision=#{expectedRevision}
+  </update>
+
+  <select id="findEvent" resultMap="eventResult">
+    SELECT <include refid="eventColumns"/> FROM review_event
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id=#{eventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findGeneratedPlanEvent" resultMap="eventResult">
+    SELECT <include refid="eventColumns"/> FROM review_event
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id=#{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND produced_generation=#{generation}
+  </select>
+
+  <select id="findLatestPlanEvent" resultMap="eventResult">
+    SELECT <include refid="eventColumns"/> FROM review_event
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id=#{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND produced_generation IS NOT NULL
+    ORDER BY produced_generation DESC LIMIT 1
+  </select>
+
   <select id="findGroup" resultMap="groupResult">
     SELECT <include refid="groupColumns"/>
     FROM review_group

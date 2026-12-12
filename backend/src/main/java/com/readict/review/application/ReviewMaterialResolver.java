@@ -35,9 +35,12 @@ public class ReviewMaterialResolver {
     private final ReviewLexicon lexicon;
     private final FavoriteReviewMaterials favorites;
 
-    public ReviewMaterialResolver(ReviewLexicon lexicon, FavoriteReviewMaterials favorites) {
+    private final LongTermPlans plans;
+
+    public ReviewMaterialResolver(ReviewLexicon lexicon, FavoriteReviewMaterials favorites, LongTermPlans plans) {
         this.lexicon = lexicon;
         this.favorites = favorites;
+        this.plans = plans;
     }
 
     public sealed interface Material permits Ready, Blocked, Retry {}
@@ -111,6 +114,10 @@ public class ReviewMaterialResolver {
                 }).findFirst().orElse(null) : null;
         return new Ready(stamp, evidence, first.headword(), first.ipa(), ordered, usable,
                 sha(List.of(dataset.id(), dataset.contentHash(), evidence, ordered)), example);
+    }
+
+    public GroupEligibility.Probe probe() {
+        return plans.qualify(probe(input -> true));
     }
 
     /** The material side of group eligibility. The caller supplies RV-DEV-05's authoritative due evidence. */

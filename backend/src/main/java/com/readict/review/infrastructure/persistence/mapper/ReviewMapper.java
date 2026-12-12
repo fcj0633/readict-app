@@ -23,6 +23,13 @@ public interface ReviewMapper {
     ReviewRows.Task findOpenTask(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
 
     ReviewRows.Plan findPlan(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
+    int insertPlan(@Param("row") ReviewRows.Plan row);
+    int updatePlan(@Param("row") ReviewRows.Plan row, @Param("expectedGeneration") long expectedGeneration,
+                   @Param("expectedRevision") long expectedRevision);
+    ReviewRows.Event findEvent(@Param("userId") UUID userId, @Param("eventId") UUID eventId);
+    ReviewRows.Event findGeneratedPlanEvent(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId,
+                                           @Param("generation") long generation);
+    ReviewRows.Event findLatestPlanEvent(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
     ReviewRows.Group findGroup(@Param("userId") UUID userId, @Param("groupId") UUID groupId);
     ReviewRows.Member findMember(@Param("userId") UUID userId,
             @Param("groupId") UUID groupId, @Param("taskId") UUID taskId);

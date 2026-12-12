@@ -50,13 +50,14 @@ public class ReviewExerciseService {
     private final GroupEligibility eligibility;
     private final ReviewMaterialResolver materials;
     private final ReviewQuestionFactory factory;
+    private final LongTermPlans plans;
     private final ReviewLexicon lexicon;
     private final TransactionTemplate snapshot;
 
     public ReviewExerciseService(ReviewRepository reviews, ReviewWriteCoordinator coordinator, ReviewCommandExecutor commands,
                                  GroupTransactions groups, GroupCommandService groupCommands, GroupEligibility eligibility,
                                  ReviewMaterialResolver materials, ReviewQuestionFactory factory, ReviewLexicon lexicon,
-                                 TransactionTemplate transactions) {
+                                 LongTermPlans plans, TransactionTemplate transactions) {
         this.reviews = reviews;
         this.coordinator = coordinator;
         this.commands = commands;
@@ -65,13 +66,14 @@ public class ReviewExerciseService {
         this.eligibility = eligibility;
         this.materials = materials;
         this.factory = factory;
+        this.plans = plans;
         this.lexicon = lexicon;
         snapshot = new TransactionTemplate(transactions.getTransactionManager());
         snapshot.setReadOnly(true);
         snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
-    private record Ticket(Stamp stamp, Slot slot, Input input, boolean ready) {}
+    private record Ticket(Stamp stamp, Slot slot, Input input) {}
     public enum CurrentState { EMPTY, PREPARING, UNANSWERED, REVEALED, NEED_RECONCILE }
     public record Current(CurrentState state, Prompt prompt) {}
     public record Option(UUID id, String text) {}
@@ -81,7 +83,7 @@ public class ReviewExerciseService {
                          List<Option> options, Context context) {}
 
     public ExecutionResult publish(ReadictPrincipal principal, ReviewCommand command) {
-        return publish(principal, command, input -> false);
+        return publish(principal, command, plans::verifiesDue);
     }
 
     /** Due qualification, when it must be refreshed, uses an independently verified RV-DEV-05 input. */
@@ -106,8 +108,7 @@ public class ReviewExerciseService {
             var slot = currentSlot(command, state);
             if (slot.exerciseId() != null) return reuse(group, state, active, slot);
             var member = state.entry(slot.taskId());
-            prepare.set(new Ticket(active, slot, groupCommands.inspect(scope.userId(), member.row(), active.activeVersion()),
-                    member.eligibility() == Eligibility.READY));
+            prepare.set(new Ticket(active, slot, groupCommands.inspect(scope.userId(), member.row(), active.activeVersion())));
             return new Deferred();
         });
         if (!(preflight instanceof Deferred)) return preflight;
@@ -124,7 +125,7 @@ public class ReviewExerciseService {
         Draft draft = null;
         Ready prepared = null;
         if (material instanceof Ready ready) {
-            if (!ticket.ready() && ticket.input().obligation().kind() == Kind.DUE && !dueVerified.test(ticket.input())) {
+            if (ticket.input().obligation().kind() == Kind.DUE && !dueVerified.test(ticket.input())) {
                 throw reconcile();
             }
             prepared = ready;
@@ -158,6 +159,7 @@ public class ReviewExerciseService {
                         List.of(new GroupCommandService.Verified(ticket.input(), materials.blockedProof(ticket.input(), blocked))), null);
             }
             if (!active.equals(ready.stamp()) || !materials.evidenceMatches(user, favorite, ready.evidence())) throw stale();
+            if (ticket.input().obligation().kind() == Kind.DUE && !plans.verifiesDue(ticket.input())) throw reconcile();
             var example = completedDraft.example();
             var digest = example == null ? null : ReviewMaterialResolver.exampleDigest(example);
             if (example != null && !matchesExample(user, favorite, example.id(), digest)) throw stale();
@@ -244,6 +246,11 @@ public class ReviewExerciseService {
                 || !A1Rules.VERSION.equals(exercise.ruleVersion())
                 || exercise.exampleId() != null && !matchesExample(exercise.userId(), exercise.favoriteId(),
                         exercise.exampleId(), exercise.exampleDigest())) throw reconcile();
+        var entry = state.entry(exercise.taskId());
+        if ("DUE".equals(entry.task().kind())
+                && !plans.verifiesDue(groupCommands.inspect(exercise.userId(), entry.row(), active.activeVersion()))) {
+            throw reconcile();
+        }
         var frozen = readFrozen(exercise);
         if (!active.dataset().contentHash().equals(frozen.contentHash())) throw reconcile();
         return frozen;
