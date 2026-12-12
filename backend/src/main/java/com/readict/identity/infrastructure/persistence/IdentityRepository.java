@@ -16,6 +16,7 @@ public class IdentityRepository {
     public UserEntity find(LoginIdentifier id) { return users.findIdentifier(id.type(),id.canonicalKey()); }
     public UserEntity user(UUID id) { return users.selectById(id); }
     public UserEntity lockUser(UUID id) { return users.lockUser(id); }
+    public UserMapper.AuthState lockAuthStateForShare(UUID id) { return users.lockAuthStateForShare(id); }
     public void insertUser(UserEntity user) { users.insert(user); }
     public int changePassword(UUID id,String hash,long version,Instant now) { return users.changePassword(id,hash,version,now); }
     public ChallengeEntity challenge(UUID id) { return challenges.selectById(id); }

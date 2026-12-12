@@ -24,6 +24,10 @@ public class ReviewRepository {
         return mapper.lockUserState(userId);
     }
 
+    public boolean advanceUserVersion(UUID userId, long expected, long next, Instant now) {
+        return mapper.advanceUserVersion(userId, expected, next, now) == 1;
+    }
+
     public void insertProfile(ReviewRows.Profile profile) {
         mapper.insertProfile(profile);
     }

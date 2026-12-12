@@ -239,6 +239,13 @@
     FOR UPDATE
   </select>
 
+  <update id="advanceUserVersion">
+    UPDATE review_user_state
+    SET version = #{next}, updated_at = #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND version = #{expected}
+  </update>
+
   <select id="findProfile" resultMap="profileResult">
     SELECT <include refid="profileColumns"/>
     FROM review_profile

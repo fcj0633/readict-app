@@ -16,5 +16,16 @@
   </resultMap>
   <select id="findIdentifier" resultMap="entity">SELECT id,email,email_key,phone_e164,password_hash,email_verified,phone_verified,status,auth_version,created_at,updated_at FROM app_user WHERE <choose><when test="type == 'email'">email_key=#{key}</when><otherwise>phone_e164=#{key}</otherwise></choose></select>
   <select id="lockUser" resultMap="entity">SELECT id,email,email_key,phone_e164,password_hash,email_verified,phone_verified,status,auth_version,created_at,updated_at FROM app_user WHERE id=#{id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} FOR UPDATE</select>
+  <resultMap id="authState" type="com.readict.identity.infrastructure.persistence.mapper.UserMapper$AuthState">
+    <constructor>
+      <arg column="status" javaType="string"/>
+      <arg column="auth_version" javaType="_long"/>
+    </constructor>
+  </resultMap>
+  <select id="lockAuthStateForShare" resultMap="authState">
+    SELECT status, auth_version FROM app_user
+    WHERE id = #{id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+    FOR SHARE
+  </select>
   <update id="changePassword">UPDATE app_user SET password_hash=#{hash},auth_version=auth_version+1,updated_at=#{now} WHERE id=#{id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND auth_version=#{version} AND status='ACTIVE'</update>
 </mapper>

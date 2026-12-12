@@ -9,6 +9,8 @@ public interface ReviewMapper {
     void initializeUserState(@Param("userId") UUID userId, @Param("now") Instant now);
     ReviewRows.UserState findUserState(@Param("userId") UUID userId);
     ReviewRows.UserState lockUserState(@Param("userId") UUID userId);
+    int advanceUserVersion(@Param("userId") UUID userId, @Param("expected") long expected,
+                           @Param("next") long next, @Param("now") Instant now);
 
     void insertProfile(@Param("row") ReviewRows.Profile row);
     ReviewRows.Profile findProfile(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
