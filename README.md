@@ -67,6 +67,8 @@ Set-Location backend
 mvn spring-boot:run '-Dspring-boot.run.profiles=dev'
 ```
 
+本机开发库已在获得单独授权后启用复习 V14。后续启动时，在加载本机环境后确认 `READICT_DEV_FLYWAY_TARGET=14`。其他本机开发库沿用仓库的 V12 默认值，首次启用按备份、隔离恢复和迁移流程执行。登录后打开 [单词复习](http://127.0.0.1:5173/review)。[本机启用记录](https://github.com/fcj0633/readict-design/blob/main/validation/implementation/vocabulary-review/rv-dev-08/2026-12-13-dev/README.md)
+
 终端 B，从仓库根目录启动前端：
 
 ```powershell
