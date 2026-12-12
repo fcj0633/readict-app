@@ -13,6 +13,8 @@ public final class ReviewRows {
             Instant updatedAt
     ) {}
 
+    public record Candidate(UUID favoriteId, Instant createdAt, Instant sortAt) {}
+
     public record Profile(
             UUID favoriteId, UUID userId, String lifecycle, Instant favoriteCreatedAt,
             Instant firstCompletedAt, UUID firstCompletionEventId, Instant revokedAt, long revision

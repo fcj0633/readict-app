@@ -144,6 +144,8 @@ class Oald10ApplicationIT {
         var books=jdbc.queryForList("SELECT id FROM book WHERE user_id=?",bytes(user.toString()));
         jdbc.update("DELETE FROM translation_request WHERE user_id=?",bytes(user.toString()));jdbc.update("DELETE FROM sentence_translation WHERE user_id=?",bytes(user.toString()));
         jdbc.update("DELETE FROM spring_session WHERE principal_name=?",user.toString());jdbc.update("DELETE FROM mutation_receipt WHERE user_id=?",bytes(user.toString()));jdbc.update("DELETE FROM user_favorite_word WHERE user_id=?",bytes(user.toString()));
+        jdbc.update("DELETE FROM review_profile WHERE user_id=?",bytes(user.toString()));
+        jdbc.update("DELETE FROM review_user_state WHERE user_id=?",bytes(user.toString()));
         for(var row:books){byte[] id=(byte[])row.get("id");jdbc.update("UPDATE book SET active_artifact_id=NULL WHERE id=?",id);jdbc.update("DELETE FROM reading_progress WHERE book_id=?",id);jdbc.update("DELETE FROM book_chapter WHERE artifact_id IN(SELECT id FROM book_artifact WHERE book_id=?)",id);jdbc.update("DELETE FROM book_artifact WHERE book_id=?",id);jdbc.update("DELETE FROM import_task WHERE book_id=?",id);jdbc.update("DELETE FROM book WHERE id=?",id);}
         jdbc.update("DELETE FROM user_settings WHERE user_id=?",bytes(user.toString()));jdbc.update("DELETE FROM app_user WHERE id=?",bytes(user.toString()));
         try { deleteOwned(Path.of(bookRoot).resolve("users").resolve(user.toString()),Path.of(bookRoot)); }

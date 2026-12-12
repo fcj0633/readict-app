@@ -19,6 +19,8 @@ public interface DictionaryMapper {
     int forms(@Param("dataset") byte[] dataset,@Param("rows") List<Map<String,Object>> rows);
     Map<String,Object> active();
     Map<String,Object> lockActive();
+    Long activeVersion();
+    Long lockActiveVersionForShare();
     int activate(@Param("id") byte[] id,@Param("version") long version);
     long countEntries(@Param("id") byte[] id);
     long countSenses(@Param("id") byte[] id);

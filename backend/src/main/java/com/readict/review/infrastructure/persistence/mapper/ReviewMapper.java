@@ -1,8 +1,10 @@
 package com.readict.review.infrastructure.persistence.mapper;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import com.readict.review.infrastructure.persistence.ReviewRows;
+import com.readict.review.infrastructure.persistence.ReviewRows.Candidate;
 import org.apache.ibatis.annotations.Param;
 
 public interface ReviewMapper {
@@ -31,4 +33,24 @@ public interface ReviewMapper {
 
     void insertReceipt(@Param("row") ReviewRows.Receipt row);
     ReviewRows.Receipt findReceipt(@Param("userId") UUID userId, @Param("requestId") UUID requestId);
+
+    ReviewRows.Group findActiveGroup(@Param("userId") UUID userId, @Param("kind") String kind);
+    ReviewRows.Task findTask(@Param("userId") UUID userId, @Param("taskId") UUID taskId);
+    List<ReviewRows.Member> findMembers(@Param("userId") UUID userId, @Param("groupId") UUID groupId);
+    List<ReviewRows.Group> findAffectedGroups(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
+    List<Candidate> scanCandidates(@Param("userId") UUID userId, @Param("initial") boolean initial,
+            @Param("cutoff") Instant cutoff, @Param("after") Candidate after, @Param("limit") int limit);
+    boolean hasUnsortableDue(@Param("userId") UUID userId);
+    Candidate findFavoriteCandidate(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
+    void insertGroup(@Param("row") ReviewRows.Group row);
+    void insertMember(@Param("row") ReviewRows.Member row);
+    int updateGroup(@Param("row") ReviewRows.Group row, @Param("expectedRevision") long expectedRevision);
+    int updateMember(@Param("row") ReviewRows.Member row);
+    int updateQualification(@Param("row") ReviewRows.Task row, @Param("expectedRevision") long expectedRevision);
+    int cancelOpenTask(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId, @Param("now") Instant now);
+    int revokeProfile(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId, @Param("now") Instant now);
+    int deletePlan(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
+    boolean hasLiveExerciseInGroup(@Param("userId") UUID userId, @Param("groupId") UUID groupId);
+    boolean hasLiveExercise(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
+    int invalidateExercise(@Param("userId") UUID userId, @Param("exerciseId") UUID exerciseId, @Param("now") Instant now);
 }

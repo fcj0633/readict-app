@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.readict.favorites.infrastructure.persistence.FavoriteRepository;
+import com.readict.identity.domain.ReadictPrincipal;
+import com.readict.review.application.FavoriteReviewLifecycle;
 import com.readict.lexical.application.*;
 import com.readict.lexical.api.DictionaryLookupDtos.*;
 import com.readict.lexical.core.*;
@@ -34,10 +36,13 @@ public class FavoriteService {
     private final LookupReceiptStore receipts;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final FavoriteReviewLifecycle reviewLifecycle;
 
     public FavoriteService(FavoriteRepository db, BookMapper books, BookArtifactMapper artifacts,
                            LookupSourceValidator sources, LookupReceiptStore receipts,
-                           Clock clock, TransactionTemplate template, com.readict.translation.application.TranslationService translations) {
+                           Clock clock, TransactionTemplate template, com.readict.translation.application.TranslationService translations,
+                           FavoriteReviewLifecycle reviewLifecycle) {
+        this.reviewLifecycle = reviewLifecycle;
         this.translations=translations;
         this.db=db; this.books=books; this.artifacts=artifacts;
         this.sources=sources; this.receipts=receipts; this.clock=clock;
@@ -61,7 +66,8 @@ public class FavoriteService {
                 : new State("FAVORITED",id(word,"id"));
     }
 
-    public Saved save(UUID user, UUID request, SaveRequest body) {
+    public Saved save(ReadictPrincipal principal, UUID request, SaveRequest body) {
+        UUID user = principal.userId();
         if(body==null || body.source()==null || body.lookupId()==null || body.favoriteId()!=null
                 || body.senseId()==null || body.senseId().isBlank()) invalid();
         byte[] hash=hash(body.translationId()==null ? DictionaryJson.json(new LegacySaveRequest(body.lookupId(),body.senseId(),body.favoriteId(),body.source()))
@@ -72,7 +78,8 @@ public class FavoriteService {
         LookupReceiptStore.Receipt lookup=receipts.find(body.lookupId(),user);
         var selected=draft(lookup,body.senseId());
         for(int attempt=0;;attempt++) {
-            try { return tx.execute(status -> persist(user,request,hash,body,lookup,selected)); }
+            try { return tx.execute(status -> reviewLifecycle.withWrite(principal,
+                    review -> persist(user,request,hash,body,lookup,selected,review))); }
             catch(TransientDataAccessException | DuplicateKeyException error) {
                 if(attempt>=2) throw error;
                 try { Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextInt(10,40)); }
@@ -119,10 +126,12 @@ public class FavoriteService {
     }
 
     private Saved persist(UUID user,UUID request,byte[] hash,SaveRequest body,LookupReceiptStore.Receipt lookup,
-                          LookupReceiptStore.FavoriteDraft draft) {
+                          LookupReceiptStore.FavoriteDraft draft, FavoriteReviewLifecycle.Write review) {
+        var previous=receipt(user,request);
+        if(previous!=null && time(previous,"expires_at").isAfter(clock.instant())) return replay(user,hash,previous);
         BookEntity book=books.lockOwned(lookup.bookId(),user);
         if(book==null) throw new ApiProblem(404,"BOOK_NOT_FOUND","书籍不存在");
-        var previous=receipt(user,request);
+        previous=receipt(user,request);
         if(previous!=null && time(previous,"expires_at").isAfter(clock.instant())) return replay(user,hash,previous);
         if(!"READY".equals(book.getStatus())) throw new ApiProblem(409,"DELETING".equals(book.getStatus())?"BOOK_DELETING":"BOOK_NOT_READY","书籍当前不可收藏");
         var artifact=artifacts.selectById(book.getActiveArtifactId());
@@ -153,6 +162,7 @@ public class FavoriteService {
                 translation==null?null:translation.get("id"),translation==null?null:text(translation,"translated_text"),
                 translation==null?null:text(translation,"provider"),translation==null?null:java.sql.Timestamp.from(time(translation,"translated_at")));
         }
+        review.saved(favorite, time(word, "created_at"), createdWord);
         var result=new Saved(favorite,lemma,"FAVORITED",createdWord,"active");
         if(previous!=null) db.expireReceipt(bytes(user),bytes(request));
         db.insertReceipt(bytes(user),bytes(request),hash,bytes(favorite),DictionaryJson.json(result),
@@ -174,16 +184,19 @@ public class FavoriteService {
                 active?"active":"deleted");
     }
 
-    public void delete(UUID user,UUID favorite) {
-        tx.executeWithoutResult(status -> {
+    public void delete(ReadictPrincipal principal,UUID favorite) {
+        UUID user = principal.userId();
+        tx.execute(status -> reviewLifecycle.withWrite(principal, review -> {
             var word=db.word(user,favorite,true);
             if(word==null) {
                 if(db.existingWord(bytes(favorite))!=null) throw missing();
-                return;
+                return null;
             }
+            review.removing(favorite, time(word, "created_at"));
             db.deleteWord(bytes(favorite),bytes(user));
             db.markDeleted(bytes(user),bytes(favorite));
-        });
+            return null;
+        }));
     }
 
     static String normalize(String value) {

@@ -1,8 +1,11 @@
 package com.readict.review.infrastructure.persistence;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
+import com.readict.review.domain.learning.LearningTask;
+import com.readict.shared.web.ApiProblem;
 import com.readict.review.infrastructure.persistence.mapper.ReviewMapper;
 import org.springframework.stereotype.Repository;
 
@@ -78,5 +81,84 @@ public class ReviewRepository {
 
     public ReviewRows.Receipt findReceipt(UUID userId, UUID requestId) {
         return mapper.findReceipt(userId, requestId);
+    }
+
+    public ReviewRows.Group findActiveGroup(UUID userId, LearningTask.Kind kind) {
+        return mapper.findActiveGroup(userId, kind.name());
+    }
+
+    public ReviewRows.Task findTask(UUID userId, UUID taskId) {
+        return mapper.findTask(userId, taskId);
+    }
+
+    public List<ReviewRows.Member> findMembers(UUID userId, UUID groupId) {
+        return mapper.findMembers(userId, groupId);
+    }
+
+    public List<ReviewRows.Group> findAffectedGroups(UUID userId, UUID favoriteId) {
+        return mapper.findAffectedGroups(userId, favoriteId);
+    }
+
+    public List<ReviewRows.Candidate> scanCandidates(UUID userId, LearningTask.Kind kind, Instant cutoff,
+                                                    ReviewRows.Candidate after, int limit) {
+        return mapper.scanCandidates(userId, kind == LearningTask.Kind.INITIAL, cutoff, after, limit);
+    }
+
+    public boolean hasUnsortableDue(UUID userId) {
+        return mapper.hasUnsortableDue(userId);
+    }
+
+    public ReviewRows.Candidate findFavoriteCandidate(UUID userId, UUID favoriteId) {
+        return mapper.findFavoriteCandidate(userId, favoriteId);
+    }
+
+    public void insertGroup(ReviewRows.Group group) {
+        mapper.insertGroup(group);
+    }
+
+    public void insertMember(ReviewRows.Member member) {
+        mapper.insertMember(member);
+    }
+
+    public void updateGroup(ReviewRows.Group group, long expectedRevision) {
+        requireUpdated(mapper.updateGroup(group, expectedRevision));
+    }
+
+    public void updateMember(ReviewRows.Member member) {
+        requireUpdated(mapper.updateMember(member));
+    }
+
+    public void updateQualification(ReviewRows.Task task, long expectedRevision) {
+        requireUpdated(mapper.updateQualification(task, expectedRevision));
+    }
+
+    public void cancelOpenTask(UUID userId, UUID favoriteId, Instant now) {
+        mapper.cancelOpenTask(userId, favoriteId, now);
+    }
+
+    public void revokeProfile(UUID userId, UUID favoriteId, Instant now) {
+        requireUpdated(mapper.revokeProfile(userId, favoriteId, now));
+    }
+
+    public void deletePlan(UUID userId, UUID favoriteId) {
+        mapper.deletePlan(userId, favoriteId);
+    }
+
+    public boolean hasLiveExerciseInGroup(UUID userId, UUID groupId) {
+        return mapper.hasLiveExerciseInGroup(userId, groupId);
+    }
+
+    public boolean hasLiveExercise(UUID userId, UUID favoriteId) {
+        return mapper.hasLiveExercise(userId, favoriteId);
+    }
+
+    public void invalidateExercise(UUID userId, UUID exerciseId, Instant now) {
+        requireUpdated(mapper.invalidateExercise(userId, exerciseId, now));
+    }
+
+    private static void requireUpdated(int changed) {
+        if (changed != 1) {
+            throw new ApiProblem(409, "REVIEW_STATE_STALE", "复习状态已变化，请刷新后重试");
+        }
     }
 }

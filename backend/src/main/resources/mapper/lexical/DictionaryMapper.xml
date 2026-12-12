@@ -16,6 +16,8 @@
  <insert id="forms">INSERT INTO dictionary_form_mapping(dataset_id,surface_key,entry_id,relation,priority,identity_confirmed,metadata_json) VALUES <foreach collection="rows" item="r" separator=",">(#{dataset},#{r.surfaceKey},#{r.entry},#{r.relation},#{r.priority},#{r.identityConfirmed},#{r.json})</foreach></insert>
  <select id="active" resultType="map">SELECT a.dataset_id,a.version,d.status,CAST(d.manifest_json AS CHAR CHARACTER SET utf8mb4) AS manifest FROM dictionary_active a LEFT JOIN dictionary_dataset d ON a.dataset_id=d.id WHERE a.slot=1</select>
  <select id="lockActive" resultType="map">SELECT dataset_id,version FROM dictionary_active WHERE slot=1 FOR UPDATE</select>
+ <select id="activeVersion" resultType="long">SELECT version FROM dictionary_active WHERE slot=1</select>
+ <select id="lockActiveVersionForShare" resultType="long">SELECT version FROM dictionary_active WHERE slot=1 FOR SHARE</select>
  <update id="activate">UPDATE dictionary_active SET dataset_id=#{id},version=version+1 WHERE slot=1 AND version=#{version}</update>
  <select id="countEntries" resultType="long">SELECT COUNT(*) FROM dictionary_entry WHERE dataset_id=#{id}</select>
  <select id="countSenses" resultType="long">SELECT COUNT(*) FROM dictionary_sense WHERE dataset_id=#{id}</select>

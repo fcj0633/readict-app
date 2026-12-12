@@ -382,4 +382,144 @@
     )
   </insert>
 
+  <resultMap id="candidateResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Candidate">
+    <constructor>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="created_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="sort_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+
+  <select id="findActiveGroup" resultMap="groupResult">
+    SELECT <include refid="groupColumns"/> FROM review_group
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND active_kind = #{kind}
+  </select>
+  <select id="findTask" resultMap="taskResult">
+    SELECT <include refid="taskColumns"/> FROM review_task
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id = #{taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+  <select id="findMembers" resultMap="memberResult">
+    SELECT <include refid="memberColumns"/> FROM review_group_member
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND group_id = #{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} ORDER BY initial_position
+  </select>
+  <select id="findAffectedGroups" resultMap="groupResult">
+    SELECT g.* FROM review_group_member m
+    JOIN review_group g ON g.user_id = m.user_id AND g.id = m.group_id
+    WHERE m.user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND m.favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND g.active_kind IS NOT NULL AND m.disposition != 'REMOVED'
+    ORDER BY g.id
+  </select>
+
+  <select id="findFavoriteCandidate" resultMap="candidateResult">
+    SELECT id AS favorite_id, created_at, created_at AS sort_at
+    FROM user_favorite_word WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <sql id="favoriteObligationJoins">
+    LEFT JOIN review_profile p ON p.user_id = f.user_id AND p.favorite_id = f.id
+    LEFT JOIN review_task t ON t.user_id = f.user_id AND t.open_favorite_id = f.id
+    LEFT JOIN review_plan l ON l.user_id = f.user_id AND l.favorite_id = f.id
+  </sql>
+
+  <select id="hasUnsortableDue" resultType="boolean">
+    SELECT EXISTS (
+      SELECT 1 FROM user_favorite_word f
+      <include refid="favoriteObligationJoins"/>
+      WHERE f.user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+        AND (p.favorite_id IS NULL OR p.revoked_at IS NOT NULL OR p.favorite_created_at != f.created_at
+             OR p.lifecycle = 'LEARNED' AND
+                (p.first_completed_at &lt; p.favorite_created_at OR t.kind = 'INITIAL' OR t.id IS NULL AND l.favorite_id IS NULL))
+    )
+  </select>
+
+  <select id="scanCandidates" resultMap="candidateResult">
+    SELECT candidate.favorite_id, candidate.created_at, candidate.sort_at FROM (
+      <choose>
+        <when test="initial">
+          SELECT f.id AS favorite_id, f.created_at, f.created_at AS sort_at
+          FROM user_favorite_word f
+          LEFT JOIN review_profile p ON p.user_id = f.user_id AND p.favorite_id = f.id
+          LEFT JOIN review_task t ON t.user_id = f.user_id AND t.open_favorite_id = f.id
+          WHERE f.user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND f.created_at &lt;= #{cutoff,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+            AND (p.lifecycle = 'NEW' OR p.favorite_id IS NULL OR p.revoked_at IS NOT NULL
+                 OR p.favorite_created_at != f.created_at OR t.kind = 'INITIAL')
+        </when>
+        <otherwise>
+          SELECT f.id AS favorite_id, f.created_at, t.original_due_at AS sort_at
+          FROM review_task t JOIN user_favorite_word f ON f.user_id = t.user_id AND f.id = t.favorite_id
+          WHERE t.user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND t.kind = 'DUE' AND t.status = 'OPEN'
+            AND t.original_due_at &lt;= #{cutoff,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+          UNION ALL
+          SELECT f.id AS favorite_id, f.created_at, l.actual_due_at AS sort_at
+          FROM review_plan l
+          JOIN user_favorite_word f ON f.user_id = l.user_id AND f.id = l.favorite_id
+          LEFT JOIN review_task t ON t.user_id = l.user_id AND t.open_favorite_id = l.favorite_id
+          WHERE l.user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND t.id IS NULL AND l.actual_due_at &lt;= #{cutoff,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+        </otherwise>
+      </choose>
+    ) candidate
+    <if test="after != null">
+      WHERE (candidate.sort_at, candidate.favorite_id) &gt; (#{after.sortAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{after.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler})
+    </if>
+    ORDER BY candidate.sort_at, candidate.favorite_id LIMIT #{limit}
+  </select>
+
+  <insert id="insertGroup">
+    INSERT INTO review_group (id, user_id, kind, status, original_size, wait_high_water, created_at, updated_at)
+    VALUES (#{row.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.kind}, #{row.status}, #{row.originalSize},
+            #{row.waitHighWater}, #{row.createdAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler})
+  </insert>
+  <insert id="insertMember">
+    INSERT INTO review_group_member (<include refid="memberColumns"/>)
+    VALUES (#{row.groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+            #{row.initialPosition}, #{row.waitOrder}, #{row.lastPracticeSeq,jdbcType=BIGINT},
+            #{row.disposition}, #{row.holdsTask})
+  </insert>
+  <update id="updateGroup">
+    UPDATE review_group SET status = #{row.status}, practice_seq = #{row.practiceSeq}, error_count = #{row.errorCount},
+      wait_high_water = #{row.waitHighWater}, slot_task_id = #{row.slotTaskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      slot_exercise_id = #{row.slotExerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, slot_revision = #{row.slotRevision},
+      revision = #{row.revision}, outcome = #{row.outcome,jdbcType=VARCHAR},
+      settlement_json = #{row.settlementJson,jdbcType=VARCHAR}, ended_at = #{row.endedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, updated_at = #{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id = #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id = #{row.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND revision = #{expectedRevision}
+  </update>
+  <update id="updateMember">
+    UPDATE review_group_member SET wait_order = #{row.waitOrder}, last_practice_seq = #{row.lastPracticeSeq,jdbcType=BIGINT},
+      disposition = #{row.disposition}, holds_task = #{row.holdsTask}
+    WHERE user_id = #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND group_id = #{row.groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND task_id = #{row.taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </update>
+  <update id="updateQualification">
+    UPDATE review_task SET eligibility = #{row.eligibility}, block_reasons = #{row.blockReasons},
+      eligibility_basis = #{row.eligibilityBasis,jdbcType=VARCHAR}, checked_at = #{row.checkedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      revision = #{row.revision}, updated_at = #{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id = #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id = #{row.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND status = 'OPEN' AND revision = #{expectedRevision}
+  </update>
+  <update id="cancelOpenTask">
+    UPDATE review_task SET status = 'CANCELED', canceled_at = #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      revision = revision + 1, updated_at = #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND open_favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </update>
+  <update id="revokeProfile">
+    UPDATE review_profile SET revoked_at = #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, revision = revision + 1
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND revoked_at IS NULL
+  </update>
+  <delete id="deletePlan">
+    DELETE FROM review_plan WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </delete>
+  <select id="hasLiveExerciseInGroup" resultType="boolean">
+    SELECT EXISTS (SELECT 1 FROM review_exercise
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND live_group_id = #{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler})
+  </select>
+  <select id="hasLiveExercise" resultType="boolean">
+    SELECT EXISTS (SELECT 1 FROM review_exercise
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND status IN ('UNANSWERED','REVEALED'))
+  </select>
+  <update id="invalidateExercise">
+    UPDATE review_exercise SET status = 'INVALID', frozen_payload = NULL, correct_option_id = NULL,
+      example_id = NULL, example_digest = NULL, selected_option_id = NULL, provisional_result = NULL,
+      updated_at = #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, closed_at = #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id = #{exerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND status IN ('UNANSWERED', 'REVEALED')
+  </update>
+
 </mapper>

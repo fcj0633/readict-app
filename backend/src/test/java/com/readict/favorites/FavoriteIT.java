@@ -21,6 +21,8 @@ import com.readict.identity.api.UserView;
 import com.readict.identity.application.RegistrationService;
 import com.readict.identity.domain.ReadictPrincipal;
 import com.readict.library.application.ImportService;
+import com.readict.review.infrastructure.persistence.ReviewRepository;
+import com.readict.review.infrastructure.persistence.ReviewRows;
 import com.readict.shared.web.ApiProblem;
 import com.readict.support.TestDatabaseInitializer;
 
@@ -55,6 +57,7 @@ class FavoriteIT {
     private final Set<String> sessionIds = new HashSet<>();
     @Autowired org.springframework.session.jdbc.JdbcIndexedSessionRepository sessions;
     @Autowired ImportService imports;
+    @Autowired ReviewRepository reviewRows;
     private JdbcTemplate jdbc;
     private final Set<UUID> users = new HashSet<>();
     private final Set<UUID> books = new HashSet<>();
@@ -73,6 +76,10 @@ class FavoriteIT {
         for (UUID user : users) { jdbc.update("DELETE FROM translation_request WHERE user_id=?",bytes(user)); jdbc.update("DELETE FROM sentence_translation WHERE user_id=?",bytes(user)); }
         for (String session : sessionIds) sessions.deleteById(session);
         for (UUID user : users) {
+            for (String table : List.of("review_receipt", "review_event", "review_exercise", "review_group_member",
+                    "review_group", "review_plan", "review_task", "review_profile", "review_user_state")) {
+                jdbc.update("DELETE FROM " + table + " WHERE user_id=?", bytes(user));
+            }
             jdbc.update("DELETE FROM mutation_receipt WHERE user_id=?", bytes(user));
             jdbc.update("DELETE FROM user_favorite_word WHERE user_id=?", bytes(user));
         }
@@ -93,6 +100,10 @@ class FavoriteIT {
         books.clear(); users.clear();
     }
 
+    private static ReadictPrincipal principal(Seed seed) {
+        return new ReadictPrincipal(seed.userId(), 0, Instant.now());
+    }
+
     private com.readict.favorites.application.FavoriteService.SaveRequest request(Seed seed, int wordStart, String meaning) {
         return request(seed, wordStart, meaning, "b-1", "The children see children.");
     }
@@ -110,11 +121,11 @@ class FavoriteIT {
 
     @Test void firstSaveCreatesExactlyOneExampleAndLaterSavesNeverAppend() throws Exception {
         Seed seed = seed();
-        var first = favorites.save(seed.userId(), UUID.randomUUID(), request(seed, 4, "first synthetic meaning"));
+        var first = favorites.save(principal(seed), UUID.randomUUID(), request(seed, 4, "first synthetic meaning"));
         assertThat(first.state()).isEqualTo("FAVORITED");
         assertThat(first.createdWord()).isTrue();
         assertThat(favorites.state(seed.userId(), request(seed, 4, "ignored").lookupId(), "sense").state()).isEqualTo("FAVORITED");
-        var second = favorites.save(seed.userId(), UUID.randomUUID(), request(seed, 17, "second meaning must not win", "b-2", "The children see children."));
+        var second = favorites.save(principal(seed), UUID.randomUUID(), request(seed, 17, "second meaning must not win", "b-2", "The children see children."));
         assertThat(second.favoriteId()).isEqualTo(first.favoriteId());
         assertThat(second.createdWord()).isFalse();
         assertThat(second.state()).isEqualTo("FAVORITED");
@@ -129,22 +140,22 @@ class FavoriteIT {
     @Test void receiptsReplayRejectDifferentPayloadAndDeletedReceiptNeverResurrects() throws Exception {
         Seed seed = seed(); UUID key = UUID.randomUUID();
         var request = request(seed, 4, "first");
-        var result = favorites.save(seed.userId(), key, request);
-        assertThat(favorites.save(seed.userId(), key, request).createdWord()).isFalse();
-        assertThat(code(() -> favorites.save(seed.userId(), key, request(seed, 17, "different")))).isEqualTo("IDEMPOTENCY_KEY_REUSED");
-        favorites.delete(seed.userId(), result.favoriteId());
-        var replay = favorites.save(seed.userId(), key, request);
+        var result = favorites.save(principal(seed), key, request);
+        assertThat(favorites.save(principal(seed), key, request).createdWord()).isFalse();
+        assertThat(code(() -> favorites.save(principal(seed), key, request(seed, 17, "different")))).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        favorites.delete(principal(seed), result.favoriteId());
+        var replay = favorites.save(principal(seed), key, request);
         assertThat(replay.resourceState()).isEqualTo("deleted");
         assertThat(replay.state()).isEqualTo("NOT_FAVORITED");
         assertThat(queries.stats(seed.userId()).get("words")).isEqualTo(0L);
-        favorites.delete(seed.userId(), result.favoriteId());
+        favorites.delete(principal(seed), result.favoriteId());
     }
 
     @Test void usersAreIsolatedForReadDeleteAndState() throws Exception {
         Seed seed = seed(); Seed other = seed();
-        var saved = favorites.save(seed.userId(), UUID.randomUUID(), request(seed, 4, "first"));
+        var saved = favorites.save(principal(seed), UUID.randomUUID(), request(seed, 4, "first"));
         assertThat(code(() -> queries.detail(other.userId(), saved.favoriteId()))).isEqualTo("FAVORITE_NOT_FOUND");
-        assertThat(code(() -> favorites.delete(other.userId(), saved.favoriteId()))).isEqualTo("FAVORITE_NOT_FOUND");
+        assertThat(code(() -> favorites.delete(principal(other), saved.favoriteId()))).isEqualTo("FAVORITE_NOT_FOUND");
         assertThat(code(() -> favorites.state(other.userId(), request(seed, 4, "x").lookupId(), "sense"))).isEqualTo("LOOKUP_NOT_FOUND");
         assertThat(code(() -> queries.list(seed.userId(), "words", "%_!", "", "recent", "", 20))).isEqualTo("INVALID_REQUEST");
         assertThat(code(() -> queries.list(seed.userId(), "words", "", "", "recent", "invalid", 20))).isEqualTo("INVALID_REQUEST");
@@ -156,7 +167,7 @@ class FavoriteIT {
         var gate = new java.util.concurrent.CountDownLatch(1);
         try (var executor = java.util.concurrent.Executors.newFixedThreadPool(20)) {
             var work = new ArrayList<java.util.concurrent.Future<com.readict.favorites.application.FavoriteService.Saved>>();
-            for (int i = 0; i < 20; i++) work.add(executor.submit(() -> { gate.await(); return favorites.save(seed.userId(), UUID.randomUUID(), request); }));
+            for (int i = 0; i < 20; i++) work.add(executor.submit(() -> { gate.await(); return favorites.save(principal(seed), UUID.randomUUID(), request); }));
             gate.countDown();
             var results = new ArrayList<com.readict.favorites.application.FavoriteService.Saved>();
             for (var future : work) results.add(future.get(30, java.util.concurrent.TimeUnit.SECONDS));
@@ -172,7 +183,7 @@ class FavoriteIT {
         org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException("controlled synthetic example failure"))
                 .when(repository).insertExample(org.mockito.ArgumentMatchers.any(Object[].class));
         try {
-            assertThatThrownBy(() -> favorites.save(seed.userId(), UUID.randomUUID(), request))
+            assertThatThrownBy(() -> favorites.save(principal(seed), UUID.randomUUID(), request))
                     .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
             assertThat(queries.stats(seed.userId()).get("words")).isEqualTo(0L);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutation_receipt WHERE user_id=?", Integer.class, bytes(seed.userId()))).isZero();
@@ -181,13 +192,188 @@ class FavoriteIT {
 
     @Test void deletingBookKeepsExampleAndBookTitleWithoutLocationData() throws Exception {
         Seed seed = seed();
-        var saved = favorites.save(seed.userId(), UUID.randomUUID(), request(seed, 4, "first"));
+        var saved = favorites.save(principal(seed), UUID.randomUUID(), request(seed, 4, "first"));
         imports.requestDelete(new ReadictPrincipal(seed.userId(), 0, Instant.now()), seed.bookId());
         var detail = queries.detail(seed.userId(), saved.favoriteId());
         var examples = (List<?>) detail.get("examples");
         assertThat(examples).hasSize(1);
         assertThat((String) ((Map<?, ?>) examples.getFirst()).get("bookTitle")).isEqualTo("Reading Book");
-        assertThat(code(() -> favorites.save(seed.userId(), UUID.randomUUID(), request(seed, 4, "new")))).isEqualTo("BOOK_DELETING");
+        assertThat(code(() -> favorites.save(principal(seed), UUID.randomUUID(), request(seed, 4, "new")))).isEqualTo("BOOK_DELETING");
+    }
+
+    @Test void confirmedReplayStillWorksWhenAnActiveFavoriteRequiresReconciliation() throws Exception {
+        Seed seed = seed();
+        var request = request(seed, 4, "first");
+        UUID key = UUID.randomUUID();
+        var saved = favorites.save(principal(seed), key, request);
+        UUID favorite = saved.favoriteId();
+        var profile = reviewRows.findProfile(seed.userId(), favorite);
+        assertThat(profile.lifecycle()).isEqualTo("NEW");
+        assertThat(reviewRows.findUserState(seed.userId()).version()).isEqualTo(1);
+
+        jdbc.update("DELETE FROM review_profile WHERE user_id=? AND favorite_id=?", bytes(seed.userId()), bytes(favorite));
+        assertThat(favorites.save(principal(seed), key, request).favoriteId()).isEqualTo(favorite);
+        assertThat(code(() -> favorites.save(principal(seed), UUID.randomUUID(), request)))
+                .isEqualTo("REVIEW_RECONCILE_REQUIRED");
+        assertThat(code(() -> favorites.delete(principal(seed), favorite))).isEqualTo("REVIEW_RECONCILE_REQUIRED");
+        assertThat(queries.stats(seed.userId()).get("words")).isEqualTo(1L);
+        assertThat(reviewRows.findUserState(seed.userId()).version()).isEqualTo(1);
+    }
+
+    @Test void cancellationSweepsBothKindsAndRollsBackEveryFactIfTheLegacyReceiptWriteFails() throws Exception {
+        Seed seed = seed();
+        var owner = seed.userId();
+        var request = request(seed, 4, "first");
+        UUID key = UUID.randomUUID();
+        UUID favorite = favorites.save(principal(seed), key, request).favoriteId();
+        Instant created = reviewRows.findProfile(owner, favorite).favoriteCreatedAt();
+        Instant completed = created.plusMillis(1);
+        Instant due = created.plusMillis(2);
+        Instant observed = created.plusMillis(3);
+        var now = java.sql.Timestamp.from(observed);
+        UUID initial = UUID.randomUUID(), older = UUID.randomUUID(), initialTask = UUID.randomUUID();
+        UUID dueTask = UUID.randomUUID(), completionEvent = UUID.randomUUID(), firstRating = UUID.randomUUID();
+        UUID acknowledged = UUID.randomUUID(), dueAcknowledged = UUID.randomUUID(), live = UUID.randomUUID();
+        UUID history = UUID.randomUUID(), remaining = UUID.randomUUID(), remainingTask = UUID.randomUUID();
+        UUID option = UUID.randomUUID();
+        long activeVersion = jdbc.queryForObject("SELECT version FROM dictionary_active WHERE slot=1", Long.class);
+
+        jdbc.update("UPDATE review_profile SET lifecycle='LEARNED',first_completed_at=?,first_completion_event_id=?,revision=2 WHERE favorite_id=?",
+                java.sql.Timestamp.from(completed), bytes(completionEvent), bytes(favorite));
+        jdbc.update("""
+                INSERT INTO user_favorite_word
+                (id,user_id,lemma_key,lemma,first_surface,pos_snapshot,meaning_snapshot,lemma_method,normalization_version,created_at)
+                VALUES (?,?,'remaining','remaining','remaining','noun','fixture','fixture','fixture',?)
+                """, bytes(remaining), bytes(owner), java.sql.Timestamp.from(created));
+        reviewRows.insertProfile(new ReviewRows.Profile(remaining, owner, "NEW", created, null, null, null, 1));
+        reviewRows.insertTask(new ReviewRows.Task(initialTask, owner, favorite, "INITIAL", 0, null, "N3",
+                "COMPLETED", null, null, null, "UNCHECKED", "[]", null, null, completionEvent, completed,
+                null, 1, created, completed));
+        reviewRows.insertTask(new ReviewRows.Task(dueTask, owner, favorite, "DUE", 1, due, "O2", "OPEN",
+                1, observed, firstRating, "UNCHECKED", "[]", null, null, null, null, null, 1, due, observed));
+        reviewRows.insertTask(new ReviewRows.Task(remainingTask, owner, remaining, "INITIAL", 0, null, "N1",
+                "OPEN", null, null, null, "READY", "[]", """
+                {"activeVersion":%d,"profileRevision":1,"planRevision":0,"phase":"N1","ruleVersion":"fixture"}
+                """.formatted(activeVersion), observed, null, null, null, 1, created, created));
+        jdbc.update("""
+                INSERT INTO review_plan
+                (user_id,favorite_id,generation,model_version,due_policy_version,stability,difficulty,model_state,
+                 model_card_id,last_review_at,raw_due_at,actual_due_at,last_completion_event_id,updated_at)
+                VALUES (?,?,1,'fixture','fixture',1,5,'REVIEW',1,?,?,?,?,?)
+                """, bytes(owner), bytes(favorite), java.sql.Timestamp.from(completed), java.sql.Timestamp.from(due),
+                java.sql.Timestamp.from(due), bytes(completionEvent), now);
+
+        reviewRows.insertGroup(new ReviewRows.Group(initial, owner, "INITIAL", "ACTIVE", 2, 0, 0, 2,
+                null, null, 0, 1, null, null, null, created, created));
+        reviewRows.insertGroup(new ReviewRows.Group(older, owner, "DUE", "PAUSED", 1, 0, 0, 1,
+                null, null, 0, 1, null, null, null, due, due));
+        jdbc.update("""
+                INSERT INTO review_group(id,user_id,kind,status,original_size,wait_high_water,outcome,
+                    settlement_json,ended_at,created_at,updated_at)
+                VALUES (?,?,'INITIAL','TERMINAL',1,1,'COMPLETE','{"schemaVersion":1,"C":1}',?,?,?)
+                """, bytes(history), bytes(owner), now, now, now);
+        reviewRows.insertMember(new ReviewRows.Member(initial, initialTask, owner, favorite, 1, 1, 1L, "DONE", false));
+        reviewRows.insertMember(new ReviewRows.Member(initial, remainingTask, owner, remaining, 2, 2, null, "WAITING", true));
+        reviewRows.insertMember(new ReviewRows.Member(older, dueTask, owner, favorite, 1, 1, 1L, "WAITING", true));
+        reviewRows.insertMember(new ReviewRows.Member(history, initialTask, owner, favorite, 1, 1, null, "DONE", false));
+        jdbc.update("UPDATE review_group SET practice_seq=1, slot_task_id=?, slot_revision=1 WHERE id=?", bytes(remainingTask), bytes(initial));
+        jdbc.update("UPDATE review_group SET practice_seq=1, error_count=1, slot_task_id=?, slot_exercise_id=?, slot_revision=2 WHERE id=?",
+                bytes(dueTask), bytes(live), bytes(older));
+        insertClosedExercise(acknowledged, owner, initial, initialTask, favorite, "N3", now);
+        insertClosedExercise(dueAcknowledged, owner, older, dueTask, favorite, "O1", now);
+        reviewRows.insertEvent(new ReviewRows.Event(completionEvent, owner, acknowledged, initial, initialTask, favorite,
+                1, "N3", "PASS", 1, 1, completed, "INITIAL", java.time.LocalDate.of(2026, 12, 12),
+                "Asia/Shanghai", 3, completed, 1L, "{\"schemaVersion\":1}"));
+        reviewRows.insertEvent(new ReviewRows.Event(firstRating, owner, dueAcknowledged, older, dueTask, favorite,
+                1, "O1", "FAIL", 1, 1, observed, null, null, null, null, null, null, null));
+        jdbc.update("""
+                INSERT INTO review_exercise(id,user_id,group_id,task_id,favorite_id,phase,status,question_type,dataset_id,
+                    active_version,rule_version,slot_revision,answer_revision,frozen_payload,correct_option_id,
+                    example_id,example_digest,selected_option_id,provisional_result,created_at,updated_at)
+                VALUES (?,?,?,?,?,'O2','REVEALED','CHOICE',?,?,'fixture',2,1,'{"private":"synthetic material"}',
+                    ?,?,?,?,'PASS',?,?)
+                """, bytes(live), bytes(owner), bytes(older), bytes(dueTask), bytes(favorite), bytes(UUID.randomUUID()),
+                Math.max(1, activeVersion), bytes(option), bytes(UUID.randomUUID()), new byte[32], bytes(option), now, now);
+        var duplicate = favorites.save(principal(seed), UUID.randomUUID(), request);
+        assertThat(duplicate.createdWord()).isFalse();
+        assertThat(reviewRows.findProfile(owner, favorite).firstCompletionEventId()).isEqualTo(completionEvent);
+        assertThat(reviewRows.findUserState(owner).version()).isEqualTo(1);
+
+        var archived = reviewRows.findGroup(owner, history);
+        var originalPlan = reviewRows.findPlan(owner, favorite);
+        var originalExercise = reviewRows.findExercise(owner, live);
+        var originalDueGroup = reviewRows.findGroup(owner, older);
+        var originalNewGroup = reviewRows.findGroup(owner, initial);
+
+        org.mockito.Mockito.doAnswer(call -> {
+            call.callRealMethod();
+            throw new org.springframework.dao.DataIntegrityViolationException("controlled failure after marking receipt");
+        }).when(repository).markDeleted(org.mockito.ArgumentMatchers.any(Object[].class));
+        try {
+            assertThatThrownBy(() -> favorites.delete(principal(seed), favorite))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        } finally {
+            org.mockito.Mockito.reset(repository);
+        }
+        assertThat(reviewRows.findPlan(owner, favorite)).isEqualTo(originalPlan);
+        assertThat(reviewRows.findExercise(owner, live)).usingRecursiveComparison().isEqualTo(originalExercise);
+        assertThat(reviewRows.findGroup(owner, initial)).isEqualTo(originalNewGroup);
+        assertThat(reviewRows.findGroup(owner, older)).isEqualTo(originalDueGroup);
+        assertThat(reviewRows.findMember(owner, initial, initialTask).disposition()).isEqualTo("DONE");
+        assertThat(reviewRows.findMember(owner, older, dueTask).holdsTask()).isTrue();
+        assertThat(reviewRows.findOpenTask(owner, favorite).id()).isEqualTo(dueTask);
+        assertThat(reviewRows.findProfile(owner, favorite).revokedAt()).isNull();
+        assertThat(reviewRows.findUserState(owner).version()).isEqualTo(1);
+        assertThat((List<?>) queries.detail(owner, favorite).get("examples")).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT resource_state FROM mutation_receipt WHERE user_id=? AND request_id=?",
+                String.class, bytes(owner), bytes(key))).isEqualTo("active");
+
+        favorites.delete(principal(seed), favorite);
+        var initialAfter = reviewRows.findGroup(owner, initial);
+        assertThat(initialAfter.slotTaskId()).isEqualTo(remainingTask);
+        assertThat(initialAfter.slotRevision()).isEqualTo(originalNewGroup.slotRevision());
+        assertThat(initialAfter.practiceSeq()).isEqualTo(1);
+        assertThat(reviewRows.findMember(owner, initial, initialTask).disposition()).isEqualTo("REMOVED");
+        var olderAfter = reviewRows.findGroup(owner, older);
+        assertThat(olderAfter.outcome()).isEqualTo("INVALID");
+        assertThat(olderAfter.slotTaskId()).isNull();
+        assertThat(olderAfter.slotExerciseId()).isNull();
+        assertThat(olderAfter.settlementJson()).contains("\"P\": 1", "\"E\": 1", "\"R\": 1");
+        assertThat(reviewRows.findMember(owner, older, dueTask).holdsTask()).isFalse();
+        assertThat(reviewRows.findGroup(owner, history)).isEqualTo(archived);
+        var canceled = reviewRows.findTask(owner, dueTask);
+        assertThat(canceled.status()).isEqualTo("CANCELED");
+        assertThat(canceled.firstObservedAt()).isEqualTo(observed);
+        assertThat(canceled.firstEventId()).isEqualTo(firstRating);
+        assertThat(reviewRows.findEventByExercise(owner, acknowledged).id()).isEqualTo(completionEvent);
+        assertThat(reviewRows.findEventByExercise(owner, dueAcknowledged).id()).isEqualTo(firstRating);
+        assertThat(reviewRows.findPlan(owner, favorite)).isNull();
+        assertThat(reviewRows.findProfile(owner, favorite).revokedAt()).isNotNull();
+        assertThat(reviewRows.findProfile(owner, favorite).firstCompletionEventId()).isEqualTo(completionEvent);
+        var cleared = reviewRows.findExercise(owner, live);
+        assertThat(cleared.status()).isEqualTo("INVALID");
+        assertThat(Arrays.asList(cleared.frozenPayload(), cleared.correctOptionId(), cleared.selectedOptionId(),
+                cleared.exampleId(), cleared.exampleDigest(), cleared.provisionalResult())).containsOnlyNulls();
+        assertThat(code(() -> queries.detail(owner, favorite))).isEqualTo("FAVORITE_NOT_FOUND");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM favorite_word_context WHERE favorite_word_id=?",
+                Integer.class, bytes(favorite))).isZero();
+        assertThat(reviewRows.findUserState(owner).version()).isEqualTo(2);
+        assertThat(favorites.save(principal(seed), key, request).resourceState()).isEqualTo("deleted");
+        favorites.delete(principal(seed), favorite);
+        assertThat(reviewRows.findUserState(owner).version()).isEqualTo(2);
+        var recollected = favorites.save(principal(seed), UUID.randomUUID(), request);
+        assertThat(recollected.favoriteId()).isNotEqualTo(favorite);
+        assertThat(reviewRows.findProfile(owner, recollected.favoriteId()).lifecycle()).isEqualTo("NEW");
+    }
+
+    private void insertClosedExercise(UUID exercise, UUID owner, UUID group, UUID task, UUID favorite,
+                                      String phase, java.sql.Timestamp at) {
+        jdbc.update("""
+                INSERT INTO review_exercise(id,user_id,group_id,task_id,favorite_id,phase,status,question_type,
+                    dataset_id,active_version,rule_version,slot_revision,answer_revision,created_at,updated_at,closed_at)
+                VALUES (?,?,?,?,?,?,'CONFIRMED','FREE_RECALL',?,1,'fixture',1,1,?,?,?)
+                """, bytes(exercise), bytes(owner), bytes(group), bytes(task), bytes(favorite), phase,
+                bytes(UUID.randomUUID()), at, at, at);
     }
 
     private java.net.http.HttpResponse<String> http(java.net.http.HttpClient client, String method, String path, String body, String token) throws Exception {
@@ -198,7 +384,7 @@ class FavoriteIT {
     }
 
     @Test void httpRequiresAuthenticationCsrfAndReturnsNoStore() throws Exception {
-        Seed seed = seed(); var saved = favorites.save(seed.userId(), UUID.randomUUID(), request(seed, 4, "first"));
+        Seed seed = seed(); var saved = favorites.save(principal(seed), UUID.randomUUID(), request(seed, 4, "first"));
         var client = java.net.http.HttpClient.newBuilder().cookieHandler(new java.net.CookieManager()).build();
         assertThat(http(client, "GET", "/favorites", null, null).statusCode()).isEqualTo(401);
         var json = com.readict.lexical.core.DictionaryJson.JSON;
@@ -225,15 +411,15 @@ class FavoriteIT {
             bytes(translation),bytes(seed.userId()),new byte[32],legacy.source().sentence(),"孩子们看见孩子们。");
         translationConfig.setPersistResults(true);
         var body=new com.readict.favorites.application.FavoriteService.SaveRequest(legacy.lookupId(),legacy.senseId(),null,legacy.source(),translation);
-        var saved=favorites.save(seed.userId(),UUID.randomUUID(),body);
+        var saved=favorites.save(principal(seed),UUID.randomUUID(),body);
         var examples=(java.util.List<?>)queries.detail(seed.userId(),saved.favoriteId()).get("examples");
         assertThat(((Map<?,?>)((Map<?,?>)examples.getFirst()).get("translation")).get("text")).isEqualTo("孩子们看见孩子们。");
-        favorites.delete(seed.userId(),saved.favoriteId());
-        UUID key=UUID.randomUUID();var without=favorites.save(seed.userId(),key,legacy);
+        favorites.delete(principal(seed),saved.favoriteId());
+        UUID key=UUID.randomUUID();var without=favorites.save(principal(seed),key,legacy);
         var row=jdbc.queryForMap("SELECT request_hash FROM mutation_receipt WHERE user_id=? AND request_id=?",bytes(seed.userId()),bytes(key));
         var old=new LinkedHashMap<String,Object>();old.put("lookupId",legacy.lookupId());old.put("senseId",legacy.senseId());old.put("favoriteId",null);old.put("source",legacy.source());
         assertThat((byte[])row.get("request_hash")).isEqualTo(MessageDigest.getInstance("SHA-256").digest(com.readict.lexical.core.DictionaryJson.json(old).getBytes(StandardCharsets.UTF_8)));
-        assertThat(favorites.save(seed.userId(),key,legacy).favoriteId()).isEqualTo(without.favoriteId());
+        assertThat(favorites.save(principal(seed),key,legacy).favoriteId()).isEqualTo(without.favoriteId());
     }
 
     private void trackSession(java.net.http.HttpClient client) {
@@ -243,7 +429,7 @@ class FavoriteIT {
 
     private record Seed(UUID userId, UUID bookId, UUID artifactId) {}
     @Test void emptyQueryKeysetPaginationKeepsLegacyScopeAndRejectsSearchCursors() throws Exception {
-        Seed seed=seed();favorites.save(seed.userId(),UUID.randomUUID(),request(seed,4,"first"));
+        Seed seed=seed();favorites.save(principal(seed),UUID.randomUUID(),request(seed,4,"first"));
         for(String lemma:List.of("it_alpha","it_beta")) jdbc.update("INSERT INTO user_favorite_word(id,user_id,lemma_key,lemma,first_surface,pos_snapshot,meaning_snapshot,lemma_method,normalization_version,created_at) VALUES(?,?,?,?,?,'noun','义项','EXACT','col-normalize-v1',CURRENT_TIMESTAMP(3))",bytes(UUID.randomUUID()),bytes(seed.userId()),lemma,lemma,lemma);
         var seen=new HashSet<Object>();String cursor="";
         do {
