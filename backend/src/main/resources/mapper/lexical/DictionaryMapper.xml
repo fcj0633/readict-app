@@ -27,4 +27,58 @@
  <select id="findForms" resultType="map">SELECT entry_id,relation,priority,identity_confirmed,CAST(metadata_json AS CHAR CHARACTER SET utf8mb4) AS metadata FROM dictionary_form_mapping WHERE dataset_id=#{id} AND surface_key=#{key} AND <choose><when test="navigation">relation='NAVIGATION' AND identity_confirmed=FALSE</when><otherwise>relation='INFLECTION' AND identity_confirmed=TRUE</otherwise></choose> ORDER BY priority,entry_id</select>
  <select id="entriesByIds" resultType="map">SELECT id,CAST(metadata_json AS CHAR CHARACTER SET utf8mb4) AS metadata FROM dictionary_entry WHERE dataset_id=#{id} AND id IN <foreach collection="entries" item="entry" open="(" close=")" separator=",">#{entry}</foreach> ORDER BY source_ordinal,section_order,component_order,id</select>
  <select id="findSenses" resultType="map">SELECT entry_id,CAST(metadata_json AS CHAR CHARACTER SET utf8mb4) AS metadata FROM dictionary_sense WHERE dataset_id=#{id} AND entry_id IN <foreach collection="entries" item="entry" open="(" close=")" separator=",">#{entry}</foreach> ORDER BY entry_id,provider_order</select>
+ <select id="reviewActive" resultType="map">
+   SELECT a.dataset_id,a.version,d.status,d.dataset_version,d.content_hash,
+     CAST(d.manifest_json AS CHAR CHARACTER SET utf8mb4) AS manifest
+   FROM dictionary_active a LEFT JOIN dictionary_dataset d ON d.id=a.dataset_id WHERE a.slot=1
+ </select>
+ <select id="reviewEntries" resultType="map" timeout="30">
+   SELECT id,entry_key,lemma_key,headword,source_ordinal,section_order,component_order,
+     JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.entryId')) AS json_id,
+     JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.entryKey')) AS json_key,
+     JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.headword')) AS json_headword,
+     JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.lemmaKey')) AS json_lemma,
+     JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.lemmaMethod')) AS lemma_method,
+     (source_ordinal = JSON_EXTRACT(metadata_json,'$.sourceOrdinal')
+      AND section_order = JSON_EXTRACT(metadata_json,'$.sectionOrder')
+      AND component_order = JSON_EXTRACT(metadata_json,'$.componentOrder')) AS order_matches
+     <if test="lemma != null">, CAST(metadata_json AS CHAR CHARACTER SET utf8mb4) AS metadata</if>
+   FROM dictionary_entry WHERE dataset_id=#{dataset}
+     <if test="lemma != null">AND lemma_key=#{lemma}</if>
+     <if test="after != null">AND id &gt; #{after}</if>
+   ORDER BY id LIMIT #{limit}
+ </select>
+ <select id="reviewSenses" resultType="map" timeout="30">
+   SELECT s.id,s.entry_id,s.provider_order,s.pos,s.zh,
+     JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.senseId')) AS json_id,
+     JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.entryId')) AS json_entry,
+     JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.senseKey')) AS sense_key,
+     JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.rawPos')) AS raw_pos,
+     CAST(JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.zh')) AS BINARY) = CAST(s.zh AS BINARY) AS zh_matches,
+     (s.provider_order = JSON_EXTRACT(s.metadata_json,'$.providerOrder')
+      AND s.pos = JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.pos'))) AS order_pos_matches
+   FROM dictionary_sense s
+   <if test="lemma != null">JOIN dictionary_entry e ON e.dataset_id=s.dataset_id AND e.id=s.entry_id</if>
+   WHERE s.dataset_id=#{dataset}
+     <if test="lemma != null">AND e.lemma_key=#{lemma}</if>
+     <if test="after != null">AND s.id &gt; #{after}</if>
+   ORDER BY s.id LIMIT #{limit}
+ </select>
+ <select id="reviewForms" resultType="map" timeout="30">
+   SELECT surface_key,entry_id,relation,priority,identity_confirmed,
+     CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.surfaceKey')) AS BINARY) = CAST(surface_key AS BINARY) AS surface_matches,
+     JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.entryId')) AS json_entry,
+     (relation = JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.relation'))
+      AND priority = JSON_EXTRACT(metadata_json,'$.priority')
+      AND identity_confirmed = (JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.identityConfirmed')) = 'true')) AS form_matches
+   FROM dictionary_form_mapping WHERE dataset_id=#{dataset}
+     <if test="surface != null">AND surface_key=#{surface}</if>
+     <if test="entry != null">AND entry_id=#{entry}</if>
+     <if test="afterSurface != null">
+       AND (surface_key &gt; #{afterSurface}
+         OR surface_key = #{afterSurface} AND (entry_id &gt; #{afterEntry}
+           OR entry_id = #{afterEntry} AND relation &gt; #{afterRelation}))
+     </if>
+   ORDER BY surface_key,entry_id,relation LIMIT #{limit}
+ </select>
 </mapper>

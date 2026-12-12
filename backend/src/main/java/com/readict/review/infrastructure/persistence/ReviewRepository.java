@@ -67,6 +67,10 @@ public class ReviewRepository {
         return mapper.findExercise(userId, exerciseId);
     }
 
+    public void insertExercise(ReviewRows.Exercise exercise) {
+        mapper.insertExercise(exercise);
+    }
+
     public void insertEvent(ReviewRows.Event event) {
         mapper.insertEvent(event);
     }

@@ -57,7 +57,8 @@
     WHERE w.user_id=#{user} ORDER BY c.book_title_snapshot
   </select>
   <select id="ownedExample" resultType="map">
-    SELECT c.id,c.favorite_word_id,c.context_kind,c.sentence_snapshot,c.translation_snapshot
+    SELECT c.id,c.favorite_word_id,c.context_kind,c.sentence_snapshot,c.translation_snapshot,
+      c.surface_snapshot,c.word_start,c.word_end
     FROM favorite_word_context c JOIN user_favorite_word w ON w.id=c.favorite_word_id
     WHERE w.user_id=#{user} AND w.id=#{favorite} AND c.id=#{example}
   </select>

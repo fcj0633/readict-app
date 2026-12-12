@@ -174,51 +174,56 @@ public class GroupCommandService {
             if (terminal(group)) return confirm(Outcome.ALREADY_TERMINAL, group, null, null, false);
             requireRevision(command, group);
             long activeVersion = dictionary.lockActiveVersionForShare();
-            var state = groups.load(group, activeVersion);
-            var slot = groups.slot(state);
-            if (rejected != null) requireRejection(scope.userId(), slot, rejected);
-            var evidence = new HashMap<UUID, Verified>();
-            for (var item : batch) {
-                if (item.input().task() == null || !item.proof().actionable(item.input())
-                        || evidence.putIfAbsent(item.input().task().id(), item) != null) throw reconcile();
-                var member = state.entry(item.input().task().id());
-                if (!member.row().holdsTask() || !item.input().equals(inspect(scope.userId(), member.row(), activeVersion))) {
-                    throw stale();
-                }
-            }
-            if (rejected != null && !evidence.containsKey(slot.taskId())) throw reconcile();
-            var next = new ArrayList<>(state.members());
-            var at = coordinator.now();
-            long tail = group.waitHighWater();
-            boolean clearSlot = false;
-            boolean changed = false;
-            for (var fact : GroupSchedule.waitingInOrder(state.facts())) {
-                var item = evidence.get(fact.taskId());
-                if (item == null) continue;
-                var old = state.entry(fact.taskId());
-                var task = eligibility.store(item.input(), item.proof(), at);
-                var qualified = item.proof().qualification().eligibility();
-                boolean current = slot != null && fact.taskId().equals(slot.taskId());
-                boolean invalid = current && rejected != null;
-                if (current && qualified == Eligibility.BLOCKED && slot.exerciseId() != null && !invalid) {
-                    throw reconcile();
-                }
-                var entry = new Entry(old.row(), task, qualified);
-                if (qualified == Eligibility.READY && ("BLOCKED".equals(old.task().eligibility()) || invalid)) {
-                    tail = Math.incrementExact(tail);
-                    entry = entry.withMember(entry.fact().atTail(tail), true);
-                }
-                GroupTransactions.replace(next, entry);
-                clearSlot |= current && (invalid || qualified == Eligibility.BLOCKED);
-                changed |= task != item.input().task() || !entry.row().equals(old.row());
-            }
-            if (clearSlot) groups.clearUnconfirmedExercise(state, at);
-            if (changed || clearSlot) {
-                groups.save(state, next, group.status(), clearSlot ? null : group.slotTaskId(),
-                        clearSlot ? null : group.slotExerciseId(), tail, group.practiceSeq(), group.errorCount(), at);
-            }
-            return confirm(Outcome.APPLIED, group, null, null, changed || clearSlot);
+            return applyQualifications(scope.userId(), group, activeVersion, batch, rejected);
         });
+    }
+
+    Terminal applyQualifications(UUID userId, ReviewRows.Group group, long activeVersion,
+                                 List<Verified> batch, RejectedPublication rejected) {
+        var state = groups.load(group, activeVersion);
+        var slot = groups.slot(state);
+        if (rejected != null) requireRejection(userId, slot, rejected);
+        var evidence = new HashMap<UUID, Verified>();
+        for (var item : batch) {
+            if (item.input().task() == null || !item.proof().actionable(item.input())
+                    || evidence.putIfAbsent(item.input().task().id(), item) != null) throw reconcile();
+            var member = state.entry(item.input().task().id());
+            if (!member.row().holdsTask() || !item.input().equals(inspect(userId, member.row(), activeVersion))) {
+                throw stale();
+            }
+        }
+        if (rejected != null && !evidence.containsKey(slot.taskId())) throw reconcile();
+        var next = new ArrayList<>(state.members());
+        var at = coordinator.now();
+        long tail = group.waitHighWater();
+        boolean clearSlot = false;
+        boolean changed = false;
+        for (var fact : GroupSchedule.waitingInOrder(state.facts())) {
+            var item = evidence.get(fact.taskId());
+            if (item == null) continue;
+            var old = state.entry(fact.taskId());
+            var task = eligibility.store(item.input(), item.proof(), at);
+            var qualified = item.proof().qualification().eligibility();
+            boolean current = slot != null && fact.taskId().equals(slot.taskId());
+            boolean invalid = current && rejected != null;
+            if (current && qualified == Eligibility.BLOCKED && slot.exerciseId() != null && !invalid) {
+                throw reconcile();
+            }
+            var entry = new Entry(old.row(), task, qualified);
+            if (qualified == Eligibility.READY && ("BLOCKED".equals(old.task().eligibility()) || invalid)) {
+                tail = Math.incrementExact(tail);
+                entry = entry.withMember(entry.fact().atTail(tail), true);
+            }
+            GroupTransactions.replace(next, entry);
+            clearSlot |= current && (invalid || qualified == Eligibility.BLOCKED);
+            changed |= task != item.input().task() || !entry.row().equals(old.row());
+        }
+        if (clearSlot) groups.clearUnconfirmedExercise(state, at);
+        if (changed || clearSlot) {
+            groups.save(state, next, group.status(), clearSlot ? null : group.slotTaskId(),
+                    clearSlot ? null : group.slotExerciseId(), tail, group.practiceSeq(), group.errorCount(), at);
+        }
+        return confirm(Outcome.APPLIED, group, null, null, changed || clearSlot);
     }
 
     private void requireRejection(UUID userId, Slot slot, RejectedPublication rejected) {
@@ -230,7 +235,7 @@ public class GroupCommandService {
                 || reviews.findEventByExercise(userId, rejected.exerciseId()) != null) throw reconcile();
     }
 
-    private Input inspect(UUID userId, ReviewRows.Member member, long activeVersion) {
+    Input inspect(UUID userId, ReviewRows.Member member, long activeVersion) {
         var favorite = reviews.findFavoriteCandidate(userId, member.favoriteId());
         var input = favorite == null ? null : eligibility.inspect(userId, favorite, coordinator.now(), activeVersion);
         if (input == null || input.task() == null || !input.task().id().equals(member.taskId())) throw reconcile();

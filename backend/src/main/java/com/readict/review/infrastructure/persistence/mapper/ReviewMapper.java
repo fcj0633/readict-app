@@ -28,6 +28,7 @@ public interface ReviewMapper {
             @Param("groupId") UUID groupId, @Param("taskId") UUID taskId);
     ReviewRows.Exercise findExercise(@Param("userId") UUID userId, @Param("exerciseId") UUID exerciseId);
 
+    void insertExercise(@Param("row") ReviewRows.Exercise row);
     void insertEvent(@Param("row") ReviewRows.Event row);
     ReviewRows.Event findEventByExercise(@Param("userId") UUID userId, @Param("exerciseId") UUID exerciseId);
 

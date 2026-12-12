@@ -121,6 +121,15 @@ public class GroupTransactions {
         }
     }
 
+    void attachExercise(State state, UUID exerciseId, Instant at) {
+        var group = state.group();
+        if (group.slotTaskId() == null || group.slotExerciseId() != null || !"ACTIVE".equals(group.status())) throw stale();
+        reviews.updateGroup(new ReviewRows.Group(group.id(), group.userId(), group.kind(), group.status(),
+                group.originalSize(), group.practiceSeq(), group.errorCount(), group.waitHighWater(), group.slotTaskId(),
+                exerciseId, group.slotRevision(), Math.incrementExact(group.revision()), null, null, null,
+                group.createdAt(), at), group.revision());
+    }
+
     void clearUnconfirmedExercise(State state, Instant at) {
         var current = slot(state);
         if (current != null && current.exerciseId() != null) {

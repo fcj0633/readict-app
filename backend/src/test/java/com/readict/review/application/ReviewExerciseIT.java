@@ -1,0 +1,514 @@
+package com.readict.review.application;
+
+import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+
+import com.readict.identity.domain.ReadictPrincipal;
+import com.zaxxer.hikari.HikariDataSource;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
+import com.readict.lexical.application.ReviewLexicon;
+import com.readict.lexical.core.BundleFixtures;
+import com.readict.lexical.core.BundleValidator;
+import com.readict.lexical.core.DictionaryImporter;
+import com.readict.lexical.core.DictionaryJson;
+import com.readict.lexical.infrastructure.persistence.mapper.DictionaryMapper;
+import com.readict.review.application.ReviewCommand.Operation;
+import com.readict.review.application.ReviewCommandExecutor.Confirmed;
+import com.readict.review.application.ReviewConfirmation.Outcome;
+import com.readict.review.domain.learning.LearningTask.Kind;
+import com.readict.review.infrastructure.persistence.ReviewRepository;
+import com.readict.review.infrastructure.persistence.ReviewRows;
+import com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler;
+import com.readict.shared.web.ApiProblem;
+import com.readict.support.TestDatabaseInitializer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.reset;
+
+@SpringBootTest
+@ContextConfiguration(initializers = TestDatabaseInitializer.class)
+@EnabledIfSystemProperty(named = "oald10.bundle", matches = ".+")
+class ReviewExerciseIT {
+    private static final UUID PACKAGE = UUID.fromString("3ebef0c1-175b-8611-98cf-9bc9e33e938b");
+    private static final String HASH = "4d5b65df48690f53052dcc4983bd82d49bba5c2c0f240af1c141a0850f26b78b";
+    private static final Instant AT = Instant.parse("2026-01-01T00:00:00.123Z");
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired SqlReads sql;
+    @Autowired DictionaryMapper dictionary;
+    @Autowired DictionaryImporter importer;
+    @Autowired TransactionTemplate tx;
+    @Autowired ReviewLexicon lexicon;
+    @Autowired ReviewOptionIndex index;
+    @Autowired ReviewMaterialResolver materials;
+    @Autowired GroupStartService starts;
+    @Autowired ReviewExerciseService exercises;
+    @Autowired GroupCommandService groups;
+    @Autowired GroupTransactions groupTx;
+    @Autowired ReviewWriteCoordinator coordinator;
+    @Autowired ReviewCommandExecutor commands;
+    @Autowired GroupEligibility eligibility;
+    @Autowired FavoriteReviewLifecycle favoriteLifecycle;
+    @MockitoSpyBean ReviewQuestionFactory factory;
+    @MockitoSpyBean ReviewRepository reviews;
+    @TempDir Path temp;
+    private final List<UUID> users = new ArrayList<>();
+    private byte[] original;
+    private long originalVersion;
+    private volatile UUID ownedDataset;
+    private volatile long ownedVersion = -1;
+    private UUID synthetic;
+
+    @BeforeEach void verifyAndReadBaseline() {
+        verifyConnection();
+        var active = dictionary.active();
+        originalVersion = DictionaryImporter.number(active, "version");
+        original = (byte[]) active.get("dataset_id");
+        assertThat(lexicon.dataset(PACKAGE).contentHash()).isEqualTo(HASH);
+    }
+
+    @AfterEach void restorePointerAndRemoveOwnedFixtures() {
+        verifyConnection();
+        if (ownedVersion >= 0) {
+            tx.executeWithoutResult(status -> {
+                var pointer = dictionary.lockActive();
+                assertThat(DictionaryImporter.number(pointer, "version")).isEqualTo(ownedVersion);
+                assertThat((byte[]) pointer.get("dataset_id")).isEqualTo(bytes(ownedDataset));
+                assertThat(dictionary.activate(original, ownedVersion)).isEqualTo(1);
+            });
+        }
+        tx.executeWithoutResult(status -> {
+            for (UUID user : users) {
+                byte[] key = bytes(user);
+                assertThat(jdbc.queryForObject("SELECT email_key FROM app_user WHERE id=?", String.class, key))
+                        .isEqualTo(email(user));
+                for (String table : List.of("review_receipt", "review_event", "review_exercise", "review_group_member",
+                        "review_group", "review_plan", "review_task", "review_profile", "review_user_state", "user_favorite_word")) {
+                    jdbc.update("DELETE FROM " + table + " WHERE user_id=?", key);
+                }
+                jdbc.update("DELETE FROM app_user WHERE id=? AND email_key=?", key, email(user));
+            }
+            if (synthetic != null) {
+                byte[] id = bytes(synthetic);
+                assertThat(jdbc.queryForObject("SELECT dataset_version FROM dictionary_dataset WHERE id=?",
+                        String.class, id)).startsWith("it_");
+                jdbc.update("DELETE FROM dictionary_form_mapping WHERE dataset_id=?", id);
+                jdbc.update("DELETE FROM dictionary_sense WHERE dataset_id=?", id);
+                jdbc.update("DELETE FROM dictionary_entry WHERE dataset_id=?", id);
+                jdbc.update("DELETE FROM dictionary_dataset WHERE id=?", id);
+            }
+        });
+    }
+
+    @Test void formalRowsAndFrozenSampleOutcomesMatchIndependentBundleChecks() throws Exception {
+        activate(PACKAGE);
+        var dataset = lexicon.active().dataset();
+        Path bundle = Path.of(System.getProperty("oald10.bundle"));
+        Path experiment = Path.of(System.getProperty("readict.a1.samples"));
+        var manifest = DictionaryJson.parse(Files.readString(bundle.resolve("manifest.json")));
+        assertThat(manifest.path("contentHash").asText()).isEqualTo(dataset.contentHash());
+        assertThat(dataset.counts()).isEqualTo(new ReviewLexicon.Counts(67696, 100910, 212037));
+
+        var coldIndex = new ReviewOptionIndex(lexicon);
+        long heapBefore = heap();
+        var peak = new AtomicLong(heapBefore);
+        var peakConnections = new AtomicLong();
+        var pool = jdbc.getDataSource().unwrap(HikariDataSource.class).getHikariPoolMXBean();
+        A1IndexHolder measured;
+        try (var monitor = Executors.newSingleThreadScheduledExecutor()) {
+            var sampling = monitor.scheduleAtFixedRate(() -> {
+                peak.accumulateAndGet(heap(), Math::max);
+                peakConnections.accumulateAndGet(pool.getActiveConnections(), Math::max);
+            }, 0, 10, TimeUnit.MILLISECONDS);
+            try {
+                long begin = System.nanoTime();
+                long readsBefore = sql.total();
+                var built = coldIndex.forDataset(dataset);
+                long coldReads = sql.total() - readsBefore;
+                long coldMs = (System.nanoTime() - begin) / 1_000_000;
+                var sample = built.generate("fragile", new Random(4), new Random(5));
+                assertThat(sample.generated()).isTrue();
+                begin = System.nanoTime();
+                readsBefore = sql.total();
+                for (int i = 0; i < 100; i++) coldIndex.forDataset(dataset).generate("fragile", new Random(i), new Random(i));
+                long warmMicros = (System.nanoTime() - begin) / 1000;
+                long warmReads = sql.total() - readsBefore;
+                assertThat(warmReads).isZero();
+                assertThat(coldReads).isEqualTo(383);
+                var syntheticDataset = syntheticDataset();
+                activate(syntheticDataset);
+                begin = System.nanoTime();
+                readsBefore = sql.total();
+                var replacement = coldIndex.forDataset(lexicon.active().dataset());
+                long switchReads = sql.total() - readsBefore;
+                long switchMs = (System.nanoTime() - begin) / 1_000_000;
+                assertThat(replacement).isNotSameAs(built);
+                measured = new A1IndexHolder(built, coldMs, warmMicros, switchMs, coldReads, warmReads, switchReads);
+            } finally {
+                sampling.cancel(false);
+            }
+        }
+
+        var report = new java.util.LinkedHashMap<>(new A1FrozenSamples(bundle).verify(experiment, measured.index()));
+        report.put("coldIndexMs", measured.coldMs());
+        report.put("warm100GeneratorMicros", measured.warmMicros());
+        report.put("switchToSyntheticMs", measured.switchMs());
+        report.put("observedHeapGrowthBytes", Math.max(0, peak.get() - heapBefore));
+        report.put("coldMapperReads", measured.coldReads());
+        report.put("warmGeneratorSql", measured.warmReads());
+        report.put("switchMapperReads", measured.switchReads());
+        report.put("peakConcurrentAppConnections", peakConnections.get());
+        report.put("datasetId", PACKAGE);
+        report.put("dictionaryCounts", dataset.counts());
+        String output = System.getProperty("readict.a1.report");
+        if (output != null) Files.writeString(Path.of(output), JsonMapper.builder().build().writeValueAsString(report));
+    }
+
+    private record A1IndexHolder(com.readict.review.domain.question.A1Index index, long coldMs,
+                                 long warmMicros, long switchMs, long coldReads, long warmReads, long switchReads) {}
+
+    @TestConfiguration
+    static class MetricsConfiguration {
+        @Bean SqlReads sqlReads() { return new SqlReads(); }
+    }
+
+    @Intercepts(@Signature(type = Executor.class, method = "query",
+            args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}))
+    static class SqlReads implements Interceptor {
+        private final AtomicLong count = new AtomicLong();
+        long total() { return count.get(); }
+        @Override public Object intercept(Invocation invocation) throws Throwable {
+            count.incrementAndGet();
+            return invocation.proceed();
+        }
+    }
+
+    @Test void aPublishHoldingTheSharedDictionaryLockFinishesBeforeActivationAndFreezesOneExercise() throws Exception {
+        activate(PACKAGE);
+        UUID alternate = syntheticDataset();
+        var user = user();
+        var favorite = favorite(user, "fragile");
+        UUID group = select(user);
+        var publish = publishCommand(user, group);
+        long originalSlot = (long) publish.body().get("slotRevision");
+        var inserted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            inserted.countDown();
+            await(release);
+            return call.callRealMethod();
+        }).when(reviews).insertExercise(any());
+        Confirmed first;
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var published = pool.submit(() -> (Confirmed) exercises.publish(user, publish));
+            try {
+                await(inserted);
+                var activating = pool.submit(() -> activate(alternate));
+                assertThatThrownBy(() -> activating.get(180, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                release.countDown();
+                first = published.get(45, TimeUnit.SECONDS);
+                activating.get(20, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+                reset(reviews);
+            }
+        }
+        UUID exercise = first.original().facts().exerciseId();
+        var persisted = reviews.findExercise(user.userId(), exercise);
+        assertThat(persisted.favoriteId()).isEqualTo(favorite);
+        assertThat(persisted.slotRevision()).isEqualTo(originalSlot);
+        assertThat(exercises.current(user, group).state()).isEqualTo(ReviewExerciseService.CurrentState.NEED_RECONCILE);
+        assertThat(exercises.publish(user, publish)).isEqualTo(new Confirmed(first.original(), true));
+        activate(PACKAGE);
+        assertThat(exercises.current(user, group).state()).isEqualTo(ReviewExerciseService.CurrentState.NEED_RECONCILE);
+        var input = groups.qualificationInput(user, group, persisted.taskId());
+        var verified = new GroupCommandService.Verified(input, materials.probe(value -> false).verify(input));
+        var retry = new ReviewCommand(UUID.randomUUID(), Operation.RETRY, group,
+                Map.of("expectedGroupRevision", groups.snapshot(user, group).group().revision()));
+        groups.retry(user, retry, List.of(verified),
+                new GroupCommandService.RejectedPublication(exercise, originalSlot, 1, 0));
+        assertThat(reviews.findExercise(user.userId(), exercise).frozenPayload()).isNull();
+        assertThat(groups.snapshot(user, group).progress().p()).isZero();
+        groups.select(user, new ReviewCommand(UUID.randomUUID(), Operation.SELECT, group,
+                Map.of("expectedGroupRevision", groups.snapshot(user, group).group().revision())));
+        var nextPublish = publishCommand(user, group);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var firstCall = pool.submit(() -> (Confirmed) exercises.publish(user, nextPublish));
+            var secondCall = pool.submit(() -> (Confirmed) exercises.publish(user, publishCommand(user, group)));
+            var one = firstCall.get(30, TimeUnit.SECONDS);
+            var two = secondCall.get(30, TimeUnit.SECONDS);
+            assertThat(List.of(one.original().facts().outcome(), two.original().facts().outcome()))
+                    .containsExactlyInAnyOrder(Outcome.APPLIED, Outcome.REUSED_EXERCISE);
+            assertThat(one.original().facts().exerciseId()).isEqualTo(two.original().facts().exerciseId());
+            assertThat(one.original().facts().exerciseId()).isNotEqualTo(exercise);
+        }
+        var prompt = exercises.current(user, group).prompt();
+        assertThat(prompt.options()).hasSize(4);
+        var freshProcess = new ReviewExerciseService(reviews, coordinator, commands, groupTx, groups, eligibility,
+                materials, new ReviewQuestionFactory(new ReviewOptionIndex(lexicon)), lexicon, tx);
+        assertThat(freshProcess.current(user, group).prompt()).isEqualTo(prompt);
+        String json = JsonMapper.builder().build().writeValueAsString(prompt);
+        assertThat(json).doesNotContain("correctOptionId", "sourceLemma", "sourceSenseIds", "answerSenseIds", "seed");
+    }
+
+    @Test void activationAndCancellationBeforeTheWriteRejectPreparedDrafts() throws Exception {
+        activate(PACKAGE);
+        UUID alternate = syntheticDataset();
+        var user = user();
+        UUID favorite = favorite(user, "fragile");
+        UUID group = select(user);
+        var command = publishCommand(user, group);
+        assertLateDraftRejected(user, command, () -> activate(alternate));
+        assertThat(groups.snapshot(user, group).slot().exerciseId()).isNull();
+        assertThat(reviews.findReceipt(user.userId(), command.requestId())).isNull();
+
+        activate(PACKAGE);
+        var next = publishCommand(user, group);
+        assertLateDraftRejected(user, next, () -> tx.execute(status -> favoriteLifecycle.withWrite(user, review -> {
+            review.removing(favorite, AT);
+            jdbc.update("DELETE FROM user_favorite_word WHERE user_id=? AND id=?", bytes(user.userId()), bytes(favorite));
+            return null;
+        })));
+        assertThat(reviews.findGroup(user.userId(), group).outcome()).isEqualTo("INVALID");
+        assertThat(reviews.findReceipt(user.userId(), next.requestId())).isNull();
+    }
+
+    @Test void reliableContextUsesOneEnglishExampleAndMissingContextOrOverBudgetKeepsItsPhase() {
+        activate(PACKAGE);
+        var user = user();
+        UUID favorite = favorite(user, "fragile");
+        var example = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO favorite_word_context(id,favorite_word_id,context_kind,sentence_snapshot,
+                    surface_snapshot,word_start,word_end,book_title_snapshot,created_at)
+                VALUES (?,?,'sentence','𠀀 fragile','fragile',3,10,'Fixture',?)
+                """, bytes(example), bytes(favorite), Timestamp.from(AT));
+        seedN2(user, favorite);
+        var group = select(user);
+        exercises.publish(user, publishCommand(user, group));
+        var context = exercises.current(user, group).prompt();
+        assertThat(context.questionType()).isEqualTo(ReviewQuestionFactory.QuestionType.CONTEXT_RECALL);
+        assertThat(context.context().exampleId()).isEqualTo(example);
+        assertThat(context.context().start()).isEqualTo(3);
+        assertThat(context.options()).isEmpty();
+        assertThat(context.headword()).isNull();
+        var row = reviews.findExercise(user.userId(), context.exerciseId());
+        assertThat(row.frozenPayload()).doesNotContain("𠀀 fragile");
+        assertThat(row.exampleDigest()).hasSize(32);
+
+        var noContext = user();
+        seedN2(noContext, favorite(noContext, "fragile"));
+        var secondGroup = select(noContext);
+        exercises.publish(noContext, publishCommand(noContext, secondGroup));
+        var fallback = exercises.current(noContext, secondGroup).prompt();
+        assertThat(fallback.phase()).isEqualTo("N2");
+        assertThat(fallback.questionType()).isEqualTo(ReviewQuestionFactory.QuestionType.FALLBACK_RECALL);
+
+        var longChoice = user();
+        favorite(longChoice, "e-pluribus-unum");
+        var thirdGroup = select(longChoice);
+        exercises.publish(longChoice, publishCommand(longChoice, thirdGroup));
+        var longFallback = exercises.current(longChoice, thirdGroup).prompt();
+        assertThat(longFallback.phase()).isEqualTo("N1");
+        assertThat(longFallback.questionType()).isEqualTo(ReviewQuestionFactory.QuestionType.FALLBACK_RECALL);
+    }
+
+    @Test void unavailableGenerationKeepsAnOccupiedSlotAndConfirmedWordMismatchBlocksOnlyItsMember() {
+        long version = activate(PACKAGE);
+        var evidenceOwner = user();
+        var dataset = lexicon.dataset(PACKAGE);
+        var child = lexicon.entries(dataset, "child").stream()
+                .filter(entry -> lexicon.trustedForm(dataset, "children", entry.id())).findFirst().orElseThrow();
+        UUID childFavorite = favorite(evidenceOwner, "child");
+        var childSense = lexicon.senses(dataset, "child").stream()
+                .filter(sense -> sense.entryId().equals(child.id()) && sense.order() == 0).findFirst().orElseThrow();
+        jdbc.update("UPDATE user_favorite_word SET first_surface='children', lemma=?, entry_key=?, sense_key=? WHERE id=?",
+                child.headword(), child.key(), childSense.key(), bytes(childFavorite));
+        assertThat(materials.resolve(evidenceOwner.userId(), childFavorite, version, false))
+                .isInstanceOf(ReviewMaterialResolver.Ready.class);
+        var navigation = jdbc.queryForMap("""
+                SELECT f.surface_key,e.lemma_key,e.headword,e.entry_key
+                FROM dictionary_form_mapping f JOIN dictionary_entry e ON e.dataset_id=f.dataset_id AND e.id=f.entry_id
+                WHERE f.dataset_id=? AND f.relation='NAVIGATION' AND f.surface_key<>e.lemma_key
+                  AND NOT EXISTS (SELECT 1 FROM dictionary_form_mapping t WHERE t.dataset_id=f.dataset_id
+                    AND t.surface_key=f.surface_key AND t.entry_id=f.entry_id AND t.identity_confirmed)
+                LIMIT 1
+                """, bytes(PACKAGE));
+        UUID navigationFavorite = favorite(evidenceOwner, (String) navigation.get("lemma_key"));
+        jdbc.update("UPDATE user_favorite_word SET first_surface=?, lemma=?, entry_key=?, sense_key='p0' WHERE id=?",
+                navigation.get("surface_key"), navigation.get("headword"), navigation.get("entry_key"), bytes(navigationFavorite));
+        assertThat(materials.resolve(evidenceOwner.userId(), navigationFavorite, version, false))
+                .isInstanceOfSatisfying(ReviewMaterialResolver.Blocked.class,
+                        blocked -> assertThat(blocked.reason()).isEqualTo("UNVERIFIED_FAVORITE"));
+
+        var user = user();
+        UUID favorite = favorite(user, "fragile");
+        UUID group = select(user);
+        var command = publishCommand(user, group);
+        long slotRevision = groups.snapshot(user, group).slot().slotRevision();
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("Index read unavailable"))
+                .when(factory).prepare(any(), any());
+        try {
+            assertThatThrownBy(() -> exercises.publish(user, command)).isInstanceOfSatisfying(ApiProblem.class,
+                    problem -> assertThat(problem.code()).isEqualTo("REVIEW_MATERIAL_RETRY_REQUIRED"));
+        } finally {
+            reset(factory);
+        }
+        assertThat(groups.snapshot(user, group).slot().slotRevision()).isEqualTo(slotRevision);
+        assertThat(reviews.findReceipt(user.userId(), command.requestId())).isNull();
+
+        // Deliberately contradict the immutable favorite evidence in this isolated fixture.
+        jdbc.update("UPDATE user_favorite_word SET first_surface='rvbadfixture' WHERE user_id=? AND id=?",
+                bytes(user.userId()), bytes(favorite));
+        var result = (Confirmed) exercises.publish(user, command);
+        assertThat(result.original().facts().outcome()).isEqualTo(Outcome.APPLIED);
+        assertThat(result.original().facts().exerciseId()).isNull();
+        assertThat(reviews.findOpenTask(user.userId(), favorite).eligibility()).isEqualTo("BLOCKED");
+        var terminal = reviews.findGroup(user.userId(), group);
+        assertThat(terminal.outcome()).isEqualTo("SYSTEM_BLOCKED");
+        assertThat(terminal.practiceSeq()).isZero();
+    }
+
+    private void assertLateDraftRejected(ReadictPrincipal user, ReviewCommand command, Runnable firstWriter) throws Exception {
+        var prepared = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            var draft = call.callRealMethod();
+            prepared.countDown();
+            await(release);
+            return draft;
+        }).when(factory).prepare(any(), any());
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var publish = pool.submit(() -> exercises.publish(user, command));
+            try {
+                await(prepared);
+                firstWriter.run();
+                release.countDown();
+                assertThatThrownBy(() -> publish.get(30, TimeUnit.SECONDS)).hasCauseInstanceOf(ApiProblem.class)
+                        .satisfies(failure -> assertThat(((ApiProblem) failure.getCause()).code())
+                                .isEqualTo("REVIEW_STATE_STALE"));
+            } finally {
+                release.countDown();
+                reset(factory);
+            }
+        }
+    }
+
+    private void verifyConnection() {
+        assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("readict_test");
+        assertThat(jdbc.queryForObject("SELECT CURRENT_USER()", String.class)).isEqualTo("readict_test_app@127.0.0.1");
+    }
+
+    private long activate(UUID dataset) {
+        long expected = ownedVersion < 0 ? originalVersion : ownedVersion;
+        long version = ((Number) importer.activate(dataset.toString(), expected).get("activeVersion")).longValue();
+        ownedDataset = dataset;
+        ownedVersion = version;
+        return version;
+    }
+
+    private UUID syntheticDataset() throws Exception {
+        var bundle = new BundleValidator().validate(BundleFixtures.create(temp.resolve("fixture"), 3));
+        synthetic = UUID.fromString(bundle.manifest().path("datasetId").asText());
+        importer.importBundle(bundle, false);
+        return synthetic;
+    }
+
+    private UUID select(ReadictPrincipal user) {
+        var first = new ReviewCommand(UUID.randomUUID(), Operation.START, null,
+                Map.of("expectedUserVersion", 0L, "kind", Kind.INITIAL));
+        var start = (GroupStartService.Resolved) starts.start(user, first, null, materials.probe(input -> false));
+        var group = ((Confirmed) start.result()).original().facts().groupId();
+        assertThat(group).isNotNull();
+        groups.select(user, new ReviewCommand(UUID.randomUUID(), Operation.SELECT, group,
+                Map.of("expectedGroupRevision", groups.snapshot(user, group).group().revision())));
+        return group;
+    }
+
+    private ReviewCommand publishCommand(ReadictPrincipal user, UUID group) {
+        return new ReviewCommand(UUID.randomUUID(), Operation.PUBLISH, group,
+                Map.of("slotRevision", groups.snapshot(user, group).slot().slotRevision()));
+    }
+
+    private ReadictPrincipal user() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO app_user(id,email,email_key,password_hash,created_at,updated_at)
+                VALUES (?,?,?,'fixture',?,?)
+                """, bytes(id), email(id), email(id), Timestamp.from(AT), Timestamp.from(AT));
+        users.add(id);
+        return new ReadictPrincipal(id, 0, AT);
+    }
+
+    private UUID favorite(ReadictPrincipal user, String lemma) {
+        var dataset = lexicon.dataset(PACKAGE);
+        var entry = lexicon.entries(dataset, lemma).getFirst();
+        var sense = lexicon.senses(dataset, lemma).stream().filter(s -> s.entryId().equals(entry.id()) && s.order() == 0)
+                .findFirst().orElseThrow();
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO user_favorite_word(id,user_id,lemma_key,lemma,first_surface,pos_snapshot,meaning_snapshot,
+                  dictionary_provider,dictionary_version,dictionary_dataset_id,dataset_version,entry_key,sense_key,lemma_method,
+                  normalization_version,created_at)
+                VALUES (?,?,?,?,?,?,'fixture',?,?,?,?,?,?,'SOURCE_HEADWORD',?,?)
+                """, bytes(id), bytes(user.userId()), lemma, entry.headword(), entry.headword(), sense.pos(), dataset.provider(),
+                dataset.version(), bytes(dataset.id()), dataset.version(), entry.key(), sense.key(), dataset.normalization(), Timestamp.from(AT));
+        reviews.insertProfile(new ReviewRows.Profile(id, user.userId(), "NEW", AT, null, null, null, 1));
+        return id;
+    }
+
+    private void seedN2(ReadictPrincipal user, UUID favorite) {
+        reviews.insertTask(new ReviewRows.Task(UUID.randomUUID(), user.userId(), favorite, "INITIAL", 0, null,
+                "N2", "OPEN", null, null, null, "UNCHECKED", "[]", null, null, null, null, null, 1, AT, AT));
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    private static long heap() { return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed(); }
+    private static String email(UUID user) { return "it_rv04_" + user + "@example.test"; }
+    private static byte[] bytes(UUID value) { return UuidBinaryTypeHandler.encode(value); }
+}

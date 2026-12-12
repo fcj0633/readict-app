@@ -30,4 +30,13 @@ public interface DictionaryMapper {
     List<Map<String,Object>> findForms(@Param("id") byte[] id,@Param("key") String key,@Param("navigation") boolean navigation);
     List<Map<String,Object>> entriesByIds(@Param("id") byte[] id,@Param("entries") List<byte[]> entries);
     List<Map<String,Object>> findSenses(@Param("id") byte[] id,@Param("entries") List<byte[]> entries);
+    Map<String,Object> reviewActive();
+    List<Map<String,Object>> reviewEntries(@Param("dataset") byte[] dataset, @Param("lemma") String lemma,
+            @Param("after") byte[] after, @Param("limit") int limit);
+    List<Map<String,Object>> reviewSenses(@Param("dataset") byte[] dataset, @Param("lemma") String lemma,
+            @Param("after") byte[] after, @Param("limit") int limit);
+    List<Map<String,Object>> reviewForms(@Param("dataset") byte[] dataset, @Param("surface") String surface,
+            @Param("entry") byte[] entry, @Param("afterSurface") String afterSurface,
+            @Param("afterEntry") byte[] afterEntry, @Param("afterRelation") String afterRelation,
+            @Param("limit") int limit);
 }

@@ -348,6 +348,16 @@
     )
   </insert>
 
+  <insert id="insertExercise">
+    INSERT INTO review_exercise (<include refid="exerciseColumns"/>)
+    VALUES (#{row.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.phase}, #{row.status}, #{row.questionType}, #{row.fallbackReason,jdbcType=VARCHAR},
+      #{row.datasetId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.activeVersion}, #{row.ruleVersion}, #{row.slotRevision},
+      #{row.attemptRevision}, #{row.answerRevision}, #{row.frozenPayload,jdbcType=VARCHAR}, #{row.correctOptionId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.exampleId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, #{row.exampleDigest,jdbcType=BINARY}, #{row.selectedOptionId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.provisionalResult,jdbcType=VARCHAR}, #{row.createdAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, #{row.closedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler})
+  </insert>
+
   <insert id="insertEvent">
     INSERT INTO review_event (<include refid="eventColumns"/>)
     VALUES (
