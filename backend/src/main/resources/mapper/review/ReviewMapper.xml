@@ -569,4 +569,55 @@
     WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id = #{exerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND status IN ('UNANSWERED', 'REVEALED')
   </update>
 
+
+  <update id="savePreferences">
+    UPDATE review_user_state SET zone_id=#{zone,jdbcType=VARCHAR}, auto_audio=#{audio}, updated_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND version=#{revision}
+  </update>
+  <update id="saveExerciseAnswer">
+    UPDATE review_exercise
+    SET status=#{status}, attempt_revision=#{attempt}, answer_revision=#{answer},
+        selected_option_id=#{selected,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, provisional_result=#{result,jdbcType=VARCHAR}, updated_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    <if test="status == 'CONFIRMED'">
+      , frozen_payload=NULL, correct_option_id=NULL, example_id=NULL, example_digest=NULL, closed_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    </if>
+    WHERE user_id=#{old.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id=#{old.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND status=#{old.status} AND slot_revision=#{old.slotRevision}
+      AND attempt_revision=#{old.attemptRevision} AND answer_revision=#{old.answerRevision}
+  </update>
+  <update id="saveTaskTransition">
+    UPDATE review_task SET phase=#{phase}, status=#{status}, first_rating=#{rating,jdbcType=TINYINT},
+        first_observed_at=#{observedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, first_event_id=#{firstEvent,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+        completed_at=#{completedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}, completed_event_id=#{completedEvent,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+        revision=revision+1, updated_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    WHERE user_id=#{old.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id=#{old.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND status='OPEN' AND revision=#{old.revision}
+  </update>
+  <update id="completeProfile">
+    UPDATE review_profile SET lifecycle='LEARNED', first_completed_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+          first_completion_event_id=#{eventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}, revision=revision+1
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND favorite_id=#{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND revision=#{revision}
+      AND lifecycle='NEW' AND revoked_at IS NULL
+  </update>
+  <resultMap id="utcTimeResult" type="java.time.Instant">
+    <result column="occurred_at" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+  </resultMap>
+  <select id="latestPracticeTime" resultMap="utcTimeResult">
+    SELECT MAX(occurred_at) AS occurred_at
+    FROM (
+      SELECT MAX(occurred_at) AS occurred_at FROM review_event
+        WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND task_id=#{taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      UNION ALL
+      SELECT occurred_at FROM (SELECT occurred_at FROM review_event
+        WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND group_id=#{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} ORDER BY group_seq DESC LIMIT 1) prior_group
+    ) history
+  </select>
+  <select id="listFavorites" resultMap="candidateResult">
+    SELECT id AS favorite_id, created_at, created_at AS sort_at FROM user_favorite_word
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+    <if test="after != null">AND id &gt; #{after,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}</if>
+    ORDER BY id LIMIT #{limit}
+  </select>
+  <select id="completionsOn" resultType="long">
+    SELECT COUNT(*) FROM review_event WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND learning_date=#{day} AND completion_kind=#{kind}
+  </select>
 </mapper>

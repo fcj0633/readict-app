@@ -105,15 +105,25 @@ public class ReviewMaterialResolver {
         var usable = ordered.stream().filter(sense -> A1Rules.readable(sense.zh())).toList();
         if (usable.isEmpty()) return new Blocked(stamp, evidence, "NO_READABLE_MEANING");
         var first = entries.getFirst();
-        Example example = withContext ? favorites.examples(user, favorite).stream()
-                .filter(ReviewMaterialResolver::validRange)
-                .filter(item -> {
-                    String surfaceKey = normalize(item.surface());
-                    return surfaceKey != null && (surfaceKey.equals(surface) || surfaceKey.equals(evidence.lemmaKey())
-                            || entries.stream().anyMatch(entry -> lexicon.trustedForm(dataset, surfaceKey, entry.id())));
-                }).findFirst().orElse(null) : null;
+        Example example = withContext ? examples(user, favorite, dataset, evidence,
+                entries.stream().map(ReviewLexicon.Entry::id).toList(), 1).stream().findFirst().orElse(null) : null;
         return new Ready(stamp, evidence, first.headword(), first.ipa(), ordered, usable,
                 sha(List.of(dataset.id(), dataset.contentHash(), evidence, ordered)), example);
+    }
+
+    List<Example> feedbackExamples(UUID user, UUID favorite, Ready ready) {
+        return examples(user, favorite, ready.stamp().dataset(), ready.evidence(),
+                ready.legal().stream().map(Sense::entryId).distinct().toList(), 3);
+    }
+
+    private List<Example> examples(UUID user, UUID favorite, ReviewLexicon.Dataset dataset, Evidence evidence,
+                                   List<UUID> entries, int limit) {
+        String original = normalize(evidence.firstSurface());
+        return favorites.examples(user, favorite).stream().filter(ReviewMaterialResolver::validRange).filter(item -> {
+            String key = normalize(item.surface());
+            return key != null && (key.equals(original) || key.equals(evidence.lemmaKey())
+                    || entries.stream().anyMatch(entry -> lexicon.trustedForm(dataset, key, entry)));
+        }).limit(limit).toList();
     }
 
     public GroupEligibility.Probe probe() {

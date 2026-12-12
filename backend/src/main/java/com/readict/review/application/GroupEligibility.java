@@ -139,7 +139,7 @@ public class GroupEligibility {
         }
     }
 
-    private static LearningTask toLearningTask(ReviewRows.Task task) {
+    static LearningTask toLearningTask(ReviewRows.Task task) {
         var obligation = new LearningTask.Obligation(task.userId(), task.favoriteId(),
                 LearningTask.Kind.valueOf(task.kind()), task.planGeneration(), task.originalDueAt());
         var eligibility = Eligibility.valueOf(task.eligibility());

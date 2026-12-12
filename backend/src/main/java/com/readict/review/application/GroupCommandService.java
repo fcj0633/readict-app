@@ -61,26 +61,27 @@ public class GroupCommandService {
 
     public Snapshot snapshot(ReadictPrincipal principal, UUID groupId) {
         requireIndependentRead();
-        return snapshotTx.execute(status -> {
-            UUID user = principal.userId();
-            var group = ownedGroup(user, groupId);
-            var version = reviews.findUserState(user);
-            long activeVersion = dictionary.activeVersion();
-            if (terminal(group)) {
-                return new Snapshot(group, version == null ? 0 : version.version(), null, 0, null, activeVersion, false);
-            }
-            var state = groups.load(group, activeVersion);
-            var slot = groups.slot(state);
-            int unknown = (int) state.facts().stream().filter(member ->
-                    member.disposition() == GroupSchedule.Disposition.WAITING
-                            && member.eligibility() == Eligibility.UNCHECKED).count();
-            boolean check = slot != null && (state.entry(slot.taskId()).eligibility() != Eligibility.READY
-                    || slot.exerciseId() != null
-                    && reviews.findExercise(user, slot.exerciseId()).activeVersion() != activeVersion);
-            return new Snapshot(group, version == null ? 0 : version.version(),
-                    GroupSchedule.counts(state.facts(), group.practiceSeq(), group.errorCount()),
-                    unknown, slot, activeVersion, check);
-        });
+        return snapshotTx.execute(status -> snapshotInTransaction(principal.userId(), groupId));
+    }
+
+    Snapshot snapshotInTransaction(UUID user, UUID groupId) {
+        var group = ownedGroup(user, groupId);
+        var version = reviews.findUserState(user);
+        long activeVersion = dictionary.activeVersion();
+        if (terminal(group)) {
+            return new Snapshot(group, version == null ? 0 : version.version(), null, 0, null, activeVersion, false);
+        }
+        var state = groups.load(group, activeVersion);
+        var slot = groups.slot(state);
+        int unknown = (int) state.facts().stream().filter(member ->
+                member.disposition() == GroupSchedule.Disposition.WAITING
+                        && member.eligibility() == Eligibility.UNCHECKED).count();
+        boolean check = slot != null && (state.entry(slot.taskId()).eligibility() != Eligibility.READY
+                || slot.exerciseId() != null
+                && reviews.findExercise(user, slot.exerciseId()).activeVersion() != activeVersion);
+        return new Snapshot(group, version == null ? 0 : version.version(),
+                GroupSchedule.counts(state.facts(), group.practiceSeq(), group.errorCount()),
+                unknown, slot, activeVersion, check);
     }
 
     /** Group lookup/authorization and a consistent evidence input. The caller evaluates its probe after this read. */
@@ -123,7 +124,12 @@ public class GroupCommandService {
     }
 
     public ExecutionResult select(ReadictPrincipal principal, ReviewCommand command) {
+        return select(principal, command, List.of());
+    }
+
+    ExecutionResult select(ReadictPrincipal principal, ReviewCommand command, List<Verified> verified) {
         requireOperation(command, ReviewCommand.Operation.SELECT);
+        var batch = List.copyOf(verified);
         return commands.execute(principal, command, scope -> {
             var group = ownedGroup(scope.userId(), command.targetId());
             if (terminal(group)) return confirm(Outcome.ALREADY_TERMINAL, group, null, null, false);
@@ -138,6 +144,13 @@ public class GroupCommandService {
                     throw reconcile();
                 }
                 return confirm(Outcome.REUSED_SLOT, group, current.taskId(), current.exerciseId(), false);
+            }
+            boolean qualified = false;
+            if (!batch.isEmpty()) {
+                qualified = applyQualifications(scope.userId(), group, activeVersion, batch, null).stateChanged();
+                group = ownedGroup(scope.userId(), command.targetId());
+                if (terminal(group)) return confirm(Outcome.APPLIED, group, null, null, qualified);
+                state = groups.load(group, activeVersion);
             }
             var selected = GroupSchedule.select(state.facts(), group.practiceSeq());
             if (selected.decision() == GroupSchedule.Decision.CHECK) throw new QualificationRequired(selected.taskId());
@@ -168,7 +181,7 @@ public class GroupCommandService {
                                  RejectedPublication rejected) {
         requireOperation(command, ReviewCommand.Operation.RETRY);
         var batch = List.copyOf(verified);
-        if (batch.isEmpty() || batch.size() > GroupSchedule.MAX_MEMBERS) throw new IllegalArgumentException("Invalid evidence batch");
+        if (batch.size() > GroupSchedule.MAX_MEMBERS) throw new IllegalArgumentException("Invalid evidence batch");
         return commands.execute(principal, command, scope -> {
             var group = ownedGroup(scope.userId(), command.targetId());
             if (terminal(group)) return confirm(Outcome.ALREADY_TERMINAL, group, null, null, false);
@@ -242,7 +255,7 @@ public class GroupCommandService {
         return input;
     }
 
-    private ReviewRows.Group ownedGroup(UUID user, UUID groupId) {
+    ReviewRows.Group ownedGroup(UUID user, UUID groupId) {
         var group = reviews.findGroup(user, groupId);
         if (group == null) throw new ApiProblem(404, "REVIEW_RESOURCE_NOT_FOUND", "复习组不存在");
         return group;

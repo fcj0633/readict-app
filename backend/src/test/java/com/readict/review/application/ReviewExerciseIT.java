@@ -50,6 +50,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -62,13 +64,21 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.reset;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ContextConfiguration(initializers = TestDatabaseInitializer.class)
 @EnabledIfSystemProperty(named = "oald10.bundle", matches = ".+")
 class ReviewExerciseIT {
     private static final UUID PACKAGE = UUID.fromString("3ebef0c1-175b-8611-98cf-9bc9e33e938b");
     private static final String HASH = "4d5b65df48690f53052dcc4983bd82d49bba5c2c0f240af1c141a0850f26b78b";
     private static final Instant AT = Instant.parse("2026-01-01T00:00:00.123Z");
+
+    @LocalServerPort int port;
+    @Autowired ReviewClock clock;
+    @Autowired org.springframework.security.crypto.password.PasswordEncoder passwords;
+    @Autowired org.springframework.session.jdbc.JdbcIndexedSessionRepository sessions;
+    @Autowired com.readict.identity.infrastructure.security.AuthSecrets authSecrets;
+    @MockitoSpyBean ReviewViews views;
+    private final java.util.Set<String> sessionsToRemove = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Autowired JdbcTemplate jdbc;
     @Autowired SqlReads sql;
@@ -86,6 +96,8 @@ class ReviewExerciseIT {
     @Autowired ReviewCommandExecutor commands;
     @Autowired GroupEligibility eligibility;
     @Autowired LongTermPlans plans;
+    @Autowired ReviewAnswers answers;
+    @Autowired com.readict.favorites.application.FavoriteService favoritesService;
     @Autowired FavoriteReviewLifecycle favoriteLifecycle;
     @MockitoSpyBean ReviewQuestionFactory factory;
     @MockitoSpyBean ReviewRepository reviews;
@@ -100,6 +112,7 @@ class ReviewExerciseIT {
     @BeforeEach void verifyAndReadBaseline() {
         verifyConnection();
         var active = dictionary.active();
+        clock.at = Instant.parse("2026-01-02T12:00:00Z");
         originalVersion = DictionaryImporter.number(active, "version");
         original = (byte[]) active.get("dataset_id");
         assertThat(lexicon.dataset(PACKAGE).contentHash()).isEqualTo(HASH);
@@ -107,6 +120,7 @@ class ReviewExerciseIT {
 
     @AfterEach void restorePointerAndRemoveOwnedFixtures() {
         verifyConnection();
+        sessionsToRemove.forEach(sessions::deleteById);
         if (ownedVersion >= 0) {
             tx.executeWithoutResult(status -> {
                 var pointer = dictionary.lockActive();
@@ -124,6 +138,7 @@ class ReviewExerciseIT {
                         "review_group", "review_plan", "review_task", "review_profile", "review_user_state", "user_favorite_word")) {
                     jdbc.update("DELETE FROM " + table + " WHERE user_id=?", key);
                 }
+                jdbc.update("DELETE FROM rate_bucket WHERE scope='login-account' AND key_hmac=?", authSecrets.rate(email(user)));
                 jdbc.update("DELETE FROM app_user WHERE id=? AND email_key=?", key, email(user));
             }
             if (synthetic != null) {
@@ -207,6 +222,7 @@ class ReviewExerciseIT {
 
     @TestConfiguration
     static class MetricsConfiguration {
+        @Bean @Primary ReviewClock reviewClock() { return new ReviewClock(); }
         @Bean SqlReads sqlReads() { return new SqlReads(); }
     }
 
@@ -432,6 +448,523 @@ class ReviewExerciseIT {
         }
     }
 
+
+    @Test void reviewApiCompletesNewAndBothOldPathsWithRecoverableFeedbackAndHistory() throws Exception {
+        activate(PACKAGE);
+        var user = user();
+        var other = user();
+        var favorite = favorite(user, "fragile");
+        UUID example = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO favorite_word_context(id,favorite_word_id,context_kind,sentence_snapshot,surface_snapshot,
+                  word_start,word_end,book_title_snapshot,created_at) VALUES (?,?,'sentence','It is fragile.','fragile',6,13,'Fixture',?)
+                """, bytes(example), bytes(favorite), Timestamp.from(AT));
+        var browser = login(user);
+        var stranger = login(other);
+        var home = browser.get("/home");
+        assertThat(home.path("initial").path("pending").asLong()).isEqualTo(1);
+        assertThat(home.path("initial").path("completedToday").isNull()).isTrue();
+        assertThat(new Browser().call("GET", "/review/home", null, null, false).statusCode()).isEqualTo(401);
+        var invalid = browser.call("PUT", "/review/preferences",
+                "{\"expectedUserVersion\":0,\"autoAudio\":true,\"zoneId\":\"Asia/Shanghai\"}", UUID.randomUUID(), true);
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        var missing = browser.call("POST", "/review/groups/start",
+                "{\"kind\":\"INITIAL\",\"expectedUserVersion\":\"0\"}", UUID.randomUUID(), false);
+        assertThat(missing.statusCode()).isEqualTo(403);
+        assertThat(json(missing).path("code").asText()).isIn("CSRF_MISSING", "CSRF_INVALID");
+        var noZone = browser.call("POST", "/review/groups/start",
+                "{\"kind\":\"INITIAL\",\"expectedUserVersion\":\"0\"}", UUID.randomUUID(), true);
+        assertThat(json(noZone).path("code").asText()).isEqualTo("REVIEW_ZONE_REQUIRED");
+        browser.write("PUT", "/preferences", UUID.randomUUID(),
+                Map.of("expectedUserVersion", "0", "autoAudio", true, "zoneId", "Asia/Shanghai"));
+        var group = start(browser, "INITIAL");
+        assertThat(stranger.call("GET", "/review/groups/" + group, null, null, true).statusCode()).isEqualTo(404);
+        for (String phase : List.of("N1", "N2", "N3")) {
+            var prompt = next(browser, group);
+            assertThat(prompt.path("phase").asText()).isEqualTo(phase);
+            assertThat(prompt.path("favoriteId").asText()).isEqualTo(favorite.toString());
+            assertThat(prompt.has("correctOptionId") || prompt.has("senses")).isFalse();
+            if ("N2".equals(phase)) assertThat(prompt.path("context").path("exampleId").asText()).isEqualTo(example.toString());
+            var feedback = reveal(browser, group, prompt, true);
+            if ("N2".equals(phase)) {
+                assertThat(feedback.path("examples").get(0).path("exampleId").asText()).isEqualTo(example.toString());
+                var projected = browser.get("/groups/" + group);
+                browser.write("POST", "/groups/" + group + "/pause", UUID.randomUUID(),
+                        Map.of("expectedGroupRevision", projected.path("groupRevision").asText()));
+                projected = browser.get("/groups/" + group);
+                assertThat(projected.path("exercise")).isEqualTo(feedback);
+                browser.write("POST", "/groups/" + group + "/resume", UUID.randomUUID(),
+                        Map.of("expectedGroupRevision", projected.path("groupRevision").asText()));
+            }
+            UUID key = UUID.randomUUID();
+            var response = "N1".equals(phase) ? cancelResponseAfterCommit(browser, feedback, key)
+                    : browser.write("POST", exercisePath(feedback, "submit"), key, revisions(feedback));
+            if ("N1".equals(phase)) assertNextFailureDoesNotRepeatSubmit(browser, group, key);
+            boolean done = "N3".equals(phase);
+            assertThat(response.path("confirmation").path("taskCompleted").asBoolean()).isEqualTo(done);
+            if (done) {
+                assertThat(response.path("current").path("settlement").path("outcome").asText()).isEqualTo("COMPLETE");
+                assertThat(response.path("current").path("settlement").path("members").get(0).path("headword").asText()).isEqualTo("fragile");
+                assertThat(stranger.get("/requests/" + key).path("status").asText()).isEqualTo("NOT_FOUND_YET");
+                wire("submit-complete", response);
+            }
+        }
+        assertThat(browser.get("/home").path("initial").path("completedToday").asLong()).isEqualTo(1);
+        for (boolean forget : List.of(false, true)) {
+            var previous = reviews.findPlan(user.userId(), favorite);
+            clock.at = previous.actualDueAt().minusMillis(1);
+            browser = login(user);
+            assertThat(browser.get("/home").path("due").path("pending").asLong()).isZero();
+            clock.at = previous.actualDueAt();
+            assertThat(browser.get("/home").path("due").path("pending").asLong()).isEqualTo(1);
+            var due = start(browser, "DUE");
+            var prompt = next(browser, due);
+            var feedback = reveal(browser, due, prompt, true);
+            Instant firstObservedAt = clock.at;
+            if (forget) {
+                var corrected = browser.write("POST", exercisePath(feedback, "correct"), UUID.randomUUID(), revisions(feedback));
+                feedback = corrected.path("current").path("exercise");
+                assertThat(feedback.path("provisionalResult").asText()).isEqualTo("FAIL");
+                assertThat(feedback.path("answerRevision").asText()).isEqualTo("2");
+            }
+            var submitted = browser.write("POST", exercisePath(feedback, "submit"), UUID.randomUUID(), revisions(feedback));
+            assertThat(submitted.path("confirmation").path("taskCompleted").asBoolean()).isEqualTo(!forget);
+            if (forget) {
+                assertThat(reviews.findPlan(user.userId(), favorite)).isEqualTo(previous);
+                clock.at = clock.at.plusSeconds(24 * 60 * 60);
+                browser = login(user);
+                for (String phase : List.of("O2", "O3")) {
+                    prompt = next(browser, due);
+                    assertThat(prompt.path("phase").asText()).isEqualTo(phase);
+                    feedback = reveal(browser, due, prompt, true);
+                    submitted = browser.write("POST", exercisePath(feedback, "submit"), UUID.randomUUID(), revisions(feedback));
+                }
+            }
+            var next = reviews.findPlan(user.userId(), favorite);
+            assertThat(next.generation()).isEqualTo(previous.generation() + 1);
+            var generated = reviews.findEvent(user.userId(), next.lastCompletionEventId());
+            assertThat(generated.observedAt()).isEqualTo(firstObservedAt);
+            assertThat(generated.longTermRating()).isEqualTo(forget ? 1 : 3);
+        }
+        wire("home", browser.get("/home"));
+        long oldDone = browser.get("/home").path("due").path("completedToday").asLong();
+        favoritesService.delete(user, favorite);
+        assertThat(browser.get("/home").path("due").path("completedToday").asLong()).isEqualTo(oldDone);
+        var history = browser.get("/groups/" + group).path("settlement");
+        assertThat(history.path("progress").path("C").asInt()).isEqualTo(1);
+        assertThat(history.path("members").get(0).path("headword").isNull()).isTrue();
+        wire("settlement-after-cancel", history);
+    }
+
+    @Test void reviewApiRollsBackAcrossAllWritesAndRecoversCommittedSubmissionWithoutCurrent() throws Exception {
+        activate(PACKAGE);
+        var user = user();
+        var favorite = favorite(user, "fragile");
+        readyFinalTask(user, favorite);
+        var group = select(user);
+        exercises.publish(user, publishCommand(user, group));
+        var browser = login(user);
+        var feedback = reveal(browser, group, browser.get("/groups/" + group).path("exercise"), true);
+        var exerciseId = UUID.fromString(feedback.path("exerciseId").asText());
+        UUID key = UUID.randomUUID();
+        var body = revisions(feedback);
+        var before = reviews.findUserState(user.userId());
+        doAnswer(invocation -> {
+            ReviewRows.Receipt receipt = invocation.getArgument(0);
+            if (key.equals(receipt.requestId())) throw new IllegalStateException("injected before receipt");
+            return invocation.callRealMethod();
+        }).when(reviews).insertReceipt(any());
+        try {
+            var failed = browser.call("POST", "/review" + exercisePath(feedback, "submit"), JSON.writeValueAsString(body), key, true);
+            assertThat(failed.statusCode()).isEqualTo(500);
+            assertThat(reviews.findEventByExercise(user.userId(), exerciseId)).isNull();
+            assertThat(reviews.findPlan(user.userId(), favorite)).isNull();
+            assertThat(reviews.findProfile(user.userId(), favorite).lifecycle()).isEqualTo("NEW");
+            assertThat(reviews.findGroup(user.userId(), group).practiceSeq()).isZero();
+            assertThat(reviews.findOpenTask(user.userId(), favorite).phase()).isEqualTo("N3");
+            assertThat(reviews.findUserState(user.userId())).isEqualTo(before);
+            assertThat(browser.get("/requests/" + key).path("status").asText()).isEqualTo("NOT_FOUND_YET");
+            assertThat(browser.get("/groups/" + group).path("exercise")).isEqualTo(feedback);
+        } finally {
+            reset(reviews);
+        }
+        Instant accepted = Instant.parse("2026-01-02T19:59:59.900Z");
+        clock.at = accepted;
+        doAnswer(invocation -> {
+            if (key.equals(((ReviewRows.Receipt) invocation.getArgument(0)).requestId())) {
+                clock.at = accepted.plusMillis(200);
+            }
+            return invocation.callRealMethod();
+        }).when(reviews).insertReceipt(any());
+        doAnswer(invocation -> { throw new org.springframework.dao.DataAccessResourceFailureException("injected current read"); })
+                .when(views).group(any(), any());
+        var confirmed = browser.write("POST", exercisePath(feedback, "submit"), key, body);
+        assertThat(confirmed.path("currentUnavailable").asBoolean()).isTrue();
+        assertThat(confirmed.path("current").isNull()).isTrue();
+        wire("submit-current-unavailable", confirmed);
+        // The caller discards the first response and only retains its original key.
+        reset(views, reviews);
+        var lookup = browser.get("/requests/" + key);
+        assertThat(lookup.path("confirmation")).isEqualTo(confirmed.path("confirmation"));
+        wire("request-confirmed", lookup);
+        var event = reviews.findEventByExercise(user.userId(), exerciseId);
+        assertThat(event.occurredAt()).isEqualTo(accepted);
+        assertThat(event.learningDate().toString()).isEqualTo("2026-01-02");
+        assertThat(browser.write("POST", exercisePath(feedback, "submit"), key, body).path("replayed").asBoolean()).isTrue();
+        var otherKey = browser.call("POST", "/review" + exercisePath(feedback, "submit"), JSON.writeValueAsString(body), UUID.randomUUID(), true);
+        assertThat(json(otherKey).path("code").asText()).isEqualTo("EXERCISE_ALREADY_CONFIRMED");
+        wire("exercise-already-confirmed", json(otherKey));
+        var conflict = browser.call("POST", "/review" + exercisePath(feedback, "reopen"), JSON.writeValueAsString(body), key, true);
+        assertThat(json(conflict).path("code").asText()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        var after = browser.get("/home");
+        assertThat(after.path("learningDate").asText()).isEqualTo("2026-01-03");
+        browser.write("PUT", "/preferences", UUID.randomUUID(), Map.of("autoAudio", false, "zoneId", "America/New_York",
+                "expectedUserVersion", after.path("userVersion").asText()));
+        assertThat(browser.get("/home").path("initial").path("completedToday").asLong()).isEqualTo(1);
+        assertThat(reviews.findEventByExercise(user.userId(), exerciseId)).isEqualTo(event);
+    }
+
+
+    @Test void reviewApiSerializesSubmitAgainstReopenCancelAndDictionaryActivation() throws Exception {
+        activate(PACKAGE);
+        var secondDataset = syntheticDataset();
+        assertRace("reopen", true, secondDataset);
+        assertRace("reopen", false, secondDataset);
+        assertRace("cancel", true, secondDataset);
+        assertRace("cancel", false, secondDataset);
+        assertRace("activate", true, secondDataset);
+        activate(PACKAGE);
+        assertRace("activate", false, secondDataset);
+        activate(PACKAGE);
+        assertRace("duplicate", true, secondDataset);
+        assertTimeAfterWaitingForUserLock();
+    }
+
+    private void assertTimeAfterWaitingForUserLock() throws Exception {
+        var user = user();
+        var favorite = favorite(user, "fragile");
+        readyFinalTask(user, favorite);
+        var group = select(user);
+        var published = (Confirmed) exercises.publish(user, publishCommand(user, group));
+        var id = published.original().facts().exerciseId();
+        var row = reviews.findExercise(user.userId(), id);
+        answers.execute(user, new ReviewCommand(UUID.randomUUID(), Operation.REVEAL, id,
+                Map.of("slotRevision", row.slotRevision(), "attemptRevision", 1L, "action", ReviewCommand.Action.KNOW)));
+        var command = new ReviewCommand(UUID.randomUUID(), Operation.SUBMIT, id,
+                Map.of("slotRevision", row.slotRevision(), "attemptRevision", 1L, "answerRevision", 1L));
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        clock.at = Instant.parse("2026-01-02T19:59:59.999Z");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var holder = pool.submit(() -> tx.executeWithoutResult(status ->
+                    coordinator.withUserLock(user, state -> {
+                        hold(locked, release);
+                        return null;
+                    })));
+            try {
+                await(locked);
+                var submit = pool.submit(() -> answers.execute(user, command));
+                assertThatThrownBy(() -> submit.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                clock.at = Instant.parse("2026-01-02T20:00:00Z");
+                release.countDown();
+                holder.get(30, TimeUnit.SECONDS);
+                assertThat(submit.get(30, TimeUnit.SECONDS)).isInstanceOf(Confirmed.class);
+            } finally {
+                release.countDown();
+            }
+        }
+        var event = reviews.findEventByExercise(user.userId(), id);
+        assertThat(event.occurredAt()).isEqualTo(clock.at);
+        assertThat(event.learningDate().toString()).isEqualTo("2026-01-03");
+    }
+
+    private void assertRace(String kind, boolean submitFirst, UUID secondDataset) throws Exception {
+        var user = user();
+        var favorite = favorite(user, "fragile");
+        readyFinalTask(user, favorite);
+        var group = select(user);
+        var published = (Confirmed) exercises.publish(user, publishCommand(user, group));
+        var id = published.original().facts().exerciseId();
+        var row = reviews.findExercise(user.userId(), id);
+        answers.execute(user, new ReviewCommand(UUID.randomUUID(), Operation.REVEAL, id,
+                Map.of("slotRevision", row.slotRevision(), "attemptRevision", row.attemptRevision(), "action", ReviewCommand.Action.KNOW)));
+        var versions = Map.of("slotRevision", row.slotRevision(), "attemptRevision", row.attemptRevision(), "answerRevision", 1L);
+        var submit = new ReviewCommand(UUID.randomUUID(), Operation.SUBMIT, id, versions);
+        var otherSubmit = new ReviewCommand(UUID.randomUUID(), Operation.SUBMIT, id, versions);
+        var reopen = new ReviewCommand(UUID.randomUUID(), Operation.REOPEN, id, versions);
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var contender = new CountDownLatch(1);
+        if (submitFirst) {
+            doAnswer(invocation -> {
+                var result = invocation.callRealMethod();
+                var event = (ReviewRows.Event) invocation.getArgument(0);
+                if (id.equals(event.exerciseId())) hold(locked, release);
+                return result;
+            }).when(reviews).insertEvent(any());
+        } else if ("reopen".equals(kind)) {
+            doAnswer(invocation -> {
+                var result = invocation.callRealMethod();
+                var old = (ReviewRows.Exercise) invocation.getArgument(0);
+                if (id.equals(old.id()) && "UNANSWERED".equals(invocation.getArgument(1))) hold(locked, release);
+                return result;
+            }).when(reviews).saveExerciseAnswer(any(), any(), org.mockito.ArgumentMatchers.anyLong(),
+                    org.mockito.ArgumentMatchers.anyLong(), any(), any(), any());
+        } else if ("cancel".equals(kind)) {
+            doAnswer(invocation -> {
+                var result = invocation.callRealMethod();
+                if (favorite.equals(invocation.getArgument(1))) hold(locked, release);
+                return result;
+            }).when(reviews).revokeProfile(any(), any(), any());
+        }
+        Runnable submitWork = () -> answers.execute(user, submit);
+        Runnable otherWork = switch (kind) {
+            case "reopen" -> () -> answers.execute(user, reopen);
+            case "cancel" -> () -> favoritesService.delete(user, favorite);
+            case "duplicate" -> () -> answers.execute(user, otherSubmit);
+            case "activate" -> () -> tx.executeWithoutResult(status -> {
+                activate(secondDataset);
+                if (!submitFirst) hold(locked, release);
+            });
+            default -> throw new IllegalArgumentException(kind);
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(submitFirst ? submitWork : otherWork);
+            try {
+                await(locked);
+                var second = pool.submit(() -> {
+                    contender.countDown();
+                    (submitFirst ? otherWork : submitWork).run();
+                });
+                await(contender);
+                assertThatThrownBy(() -> second.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                release.countDown();
+                first.get(30, TimeUnit.SECONDS);
+                if (submitFirst && ("cancel".equals(kind) || "activate".equals(kind))) {
+                    second.get(30, TimeUnit.SECONDS);
+                } else {
+                    String code = submitFirst ? "EXERCISE_ALREADY_CONFIRMED"
+                            : "activate".equals(kind) ? "REVIEW_MATERIAL_CHANGED" : "REVIEW_STATE_STALE";
+                    assertThatThrownBy(() -> second.get(30, TimeUnit.SECONDS))
+                            .hasCauseInstanceOf(ApiProblem.class).cause()
+                            .extracting(failure -> ((ApiProblem) failure).code()).isEqualTo(code);
+                }
+            } finally {
+                release.countDown();
+            }
+        } finally {
+            reset(reviews);
+        }
+        var event = reviews.findEventByExercise(user.userId(), id);
+        if (submitFirst) {
+            assertThat(event.completionKind()).isEqualTo("INITIAL");
+            assertThat(reviews.findReceipt(user.userId(), submit.requestId()).formalEventId()).isEqualTo(event.id());
+        } else {
+            assertThat(event).isNull();
+            assertThat(reviews.findReceipt(user.userId(), submit.requestId())).isNull();
+            assertThat(reviews.findPlan(user.userId(), favorite)).isNull();
+        }
+        if ("cancel".equals(kind)) {
+            assertThat(reviews.findProfile(user.userId(), favorite).revokedAt()).isNotNull();
+            assertThat(reviews.findPlan(user.userId(), favorite)).isNull();
+        }
+        if ("reopen".equals(kind) && !submitFirst) {
+            var reopened = reviews.findExercise(user.userId(), id);
+            assertThat(reopened.attemptRevision()).isEqualTo(row.attemptRevision() + 1);
+            assertThat(reopened.frozenPayload()).isEqualTo(row.frozenPayload());
+        }
+    }
+
+    private static void hold(CountDownLatch locked, CountDownLatch release) {
+        locked.countDown();
+        await(release);
+    }
+
+
+    private tools.jackson.databind.JsonNode cancelResponseAfterCommit(Browser browser, tools.jackson.databind.JsonNode feedback,
+                                                                      UUID key) throws Exception {
+        var committed = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            hold(committed, release);
+            return invocation.callRealMethod();
+        }).when(views).group(any(), any());
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var response = pool.submit(() -> browser.write("POST", exercisePath(feedback, "submit"), key, revisions(feedback)));
+            try {
+                await(committed);
+                var observed = browser.get("/requests/" + key);
+                assertThat(observed.path("status").asText()).isEqualTo("CONFIRMED");
+                assertThat(response.cancel(true)).isTrue();
+                wire("request-after-lost-response", observed);
+                return observed;
+            } finally {
+                release.countDown();
+            }
+        } finally {
+            reset(views);
+        }
+    }
+
+    private void assertNextFailureDoesNotRepeatSubmit(Browser browser, UUID group, UUID priorKey) throws Exception {
+        var before = browser.get("/groups/" + group);
+        var selected = browser.write("POST", "/groups/" + group + "/select", UUID.randomUUID(),
+                Map.of("expectedGroupRevision", before.path("groupRevision").asText()));
+        String slot = selected.path("current").path("slot").path("slotRevision").asText();
+        UUID publishKey = UUID.randomUUID();
+        doAnswer(invocation -> { throw new ReviewLexicon.Unavailable("INDEX_RETRY"); }).when(factory).prepare(any(), any());
+        try {
+            var failed = browser.call("POST", "/review/groups/" + group + "/publish",
+                    JSON.writeValueAsString(Map.of("slotRevision", slot)), publishKey, true);
+            assertThat(failed.statusCode()).isEqualTo(503);
+            assertThat(json(failed).path("code").asText()).isEqualTo("REVIEW_PREPARATION_UNAVAILABLE");
+            wire("next-preparation-failed", json(failed));
+            assertThat(browser.get("/requests/" + priorKey).path("status").asText()).isEqualTo("CONFIRMED");
+            assertThat(browser.get("/requests/" + publishKey).path("status").asText()).isEqualTo("NOT_FOUND_YET");
+            assertThat(browser.get("/groups/" + group).path("progress").path("P").asText()).isEqualTo("1");
+        } finally {
+            reset(factory);
+        }
+        browser.write("POST", "/groups/" + group + "/publish", publishKey, Map.of("slotRevision", slot));
+    }
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private class Browser {
+        final java.net.CookieManager cookies = new java.net.CookieManager(null, java.net.CookiePolicy.ACCEPT_ALL);
+        final java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder().cookieHandler(cookies)
+                .connectTimeout(java.time.Duration.ofSeconds(10)).build();
+        String csrf;
+
+        java.net.http.HttpResponse<String> call(String method, String path, String payload, UUID key, boolean sendCsrf) throws Exception {
+            var builder = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/api/v1" + path))
+                    .timeout(java.time.Duration.ofSeconds(90)).header("Accept", "application/json");
+            if (payload != null) builder.header("Content-Type", "application/json");
+            if (key != null) builder.header("Idempotency-Key", key.toString());
+            if (sendCsrf && csrf != null) builder.header("X-CSRF-TOKEN", csrf);
+            var response = client.send(builder.method(method, payload == null
+                    ? java.net.http.HttpRequest.BodyPublishers.noBody()
+                    : java.net.http.HttpRequest.BodyPublishers.ofString(payload)).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            for (var cookie : cookies.getCookieStore().getCookies()) {
+                if (cookie.getName().equals("readict-dev-session")) {
+                    sessionsToRemove.add(new String(java.util.Base64.getDecoder().decode(cookie.getValue()), java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+            return response;
+        }
+
+        tools.jackson.databind.JsonNode get(String path) throws Exception {
+            return ok(call("GET", "/review" + path, null, null, false));
+        }
+
+        tools.jackson.databind.JsonNode write(String method, String path, UUID key, Object body) throws Exception {
+            return ok(call(method, "/review" + path, JSON.writeValueAsString(body), key, true));
+        }
+
+        void loadCsrf() throws Exception {
+            csrf = ok(call("GET", "/auth/csrf", null, null, false)).path("token").asText();
+        }
+    }
+
+    private Browser login(ReadictPrincipal user) throws Exception {
+        jdbc.update("UPDATE app_user SET password_hash=? WHERE id=?", passwords.encode("abc12345"), bytes(user.userId()));
+        var browser = new Browser();
+        browser.loadCsrf();
+        ok(browser.call("POST", "/auth/login", JSON.writeValueAsString(Map.of("identifierType", "email",
+                "identifier", email(user.userId()), "password", "abc12345")), null, true));
+        browser.loadCsrf();
+        return browser;
+    }
+
+    private static tools.jackson.databind.JsonNode ok(java.net.http.HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+        return json(response);
+    }
+
+    private static tools.jackson.databind.JsonNode json(java.net.http.HttpResponse<String> response) {
+        return JSON.readTree(response.body());
+    }
+
+    private UUID start(Browser browser, String kind) throws Exception {
+        var home = browser.get("/home");
+        var result = browser.write("POST", "/groups/start", UUID.randomUUID(),
+                Map.of("kind", kind, "expectedUserVersion", home.path("userVersion").asText()));
+        return UUID.fromString(result.path("confirmation").path("groupId").asText());
+    }
+
+    private tools.jackson.databind.JsonNode next(Browser browser, UUID group) throws Exception {
+        var before = browser.get("/groups/" + group);
+        if ("PUBLISHED".equals(before.path("slot").path("state").asText())) {
+            var current = before.path("exercise");
+            wire("prompt-" + current.path("questionType").asText().toLowerCase(java.util.Locale.ROOT), current);
+            return current;
+        }
+        var selected = browser.write("POST", "/groups/" + group + "/select", UUID.randomUUID(),
+                Map.of("expectedGroupRevision", before.path("groupRevision").asText()));
+        var published = browser.write("POST", "/groups/" + group + "/publish", UUID.randomUUID(),
+                Map.of("slotRevision", selected.path("current").path("slot").path("slotRevision").asText()));
+        var prompt = published.path("current").path("exercise");
+        wire("prompt-" + prompt.path("questionType").asText().toLowerCase(java.util.Locale.ROOT), prompt);
+        return prompt;
+    }
+
+    private tools.jackson.databind.JsonNode reveal(Browser browser, UUID group, tools.jackson.databind.JsonNode prompt,
+                                                    boolean pass) throws Exception {
+        var data = new java.util.HashMap<String, String>();
+        data.put("slotRevision", prompt.path("slotRevision").asText());
+        data.put("attemptRevision", prompt.path("attemptRevision").asText());
+        if ("CHOICE".equals(prompt.path("questionType").asText())) {
+            UUID exercise = UUID.fromString(prompt.path("exerciseId").asText());
+            UUID answer = jdbc.queryForObject("SELECT correct_option_id FROM review_exercise WHERE id=?",
+                    (rs, row) -> UuidBinaryTypeHandler.decode(rs.getBytes(1)), bytes(exercise));
+            data.put("action", "SELECT_OPTION");
+            data.put("optionId", answer.toString());
+        } else data.put("action", pass ? "KNOW" : "DONT_KNOW");
+        var result = browser.write("POST", exercisePath(prompt, "reveal"), UUID.randomUUID(), data);
+        var feedback = browser.get("/groups/" + group).path("exercise");
+        assertThat(feedback).isEqualTo(result.path("current").path("exercise"));
+        assertThat(feedback.path("state").asText()).isEqualTo("REVEALED");
+        assertThat(feedback.path("senses").size()).isPositive();
+        wire("feedback-" + feedback.path("questionType").asText().toLowerCase(java.util.Locale.ROOT), feedback);
+        return feedback;
+    }
+
+    private static String exercisePath(tools.jackson.databind.JsonNode row, String action) {
+        return "/exercises/" + row.path("exerciseId").asText() + "/" + action;
+    }
+
+    private static Map<String, String> revisions(tools.jackson.databind.JsonNode row) {
+        return Map.of("slotRevision", row.path("slotRevision").asText(),
+                "attemptRevision", row.path("attemptRevision").asText(), "answerRevision", row.path("answerRevision").asText());
+    }
+
+    private void readyFinalTask(ReadictPrincipal user, UUID favorite) {
+        views.updatePreferences(user, new ReviewCommand(UUID.randomUUID(), Operation.PUT_PREFERENCES, null,
+                Map.of("expectedUserVersion", 0L, "autoAudio", true, "zoneId", "Asia/Shanghai")));
+        reviews.insertTask(new ReviewRows.Task(UUID.randomUUID(), user.userId(), favorite, "INITIAL", 0, null,
+                "N3", "OPEN", null, null, null, "UNCHECKED", "[]", null, null, null, null, null, 1, AT, AT));
+    }
+
+    private static void wire(String label, tools.jackson.databind.JsonNode node) throws Exception {
+        String folder = System.getProperty("readict.rv06.wire");
+        if (folder == null) return;
+        var path = Path.of(folder);
+        Files.createDirectories(path);
+        Files.writeString(path.resolve(label + ".json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(node));
+    }
+
+    static final class ReviewClock extends java.time.Clock {
+        volatile Instant at = Instant.parse("2026-01-02T12:00:00Z");
+        @Override public Instant instant() { return at; }
+        @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+        @Override public java.time.Clock withZone(java.time.ZoneId zone) {
+            if (!getZone().equals(zone)) return java.time.Clock.fixed(instant(), zone);
+            return this;
+        }
+    }
+
     private void verifyConnection() {
         assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("readict_test");
         assertThat(jdbc.queryForObject("SELECT CURRENT_USER()", String.class)).isEqualTo("readict_test_app@127.0.0.1");
@@ -454,7 +987,8 @@ class ReviewExerciseIT {
 
     private UUID select(ReadictPrincipal user) {
         var first = new ReviewCommand(UUID.randomUUID(), Operation.START, null,
-                Map.of("expectedUserVersion", 0L, "kind", Kind.INITIAL));
+                Map.of("expectedUserVersion", reviews.findUserState(user.userId()) == null
+                        ? 0L : reviews.findUserState(user.userId()).version(), "kind", Kind.INITIAL));
         var start = (GroupStartService.Resolved) starts.start(user, first, null, materials.probe(input -> false));
         var group = ((Confirmed) start.result()).original().facts().groupId();
         assertThat(group).isNotNull();

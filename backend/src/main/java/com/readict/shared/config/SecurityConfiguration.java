@@ -55,6 +55,14 @@ public class SecurityConfiguration {
                 .requestMatchers(HttpMethod.GET,"/api/v1/favorites/*/pronunciations").authenticated()
                 .requestMatchers(HttpMethod.POST,"/api/v1/favorites","/api/v1/favorites/state-source").authenticated()
                 .requestMatchers(HttpMethod.DELETE,"/api/v1/favorites/*").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/v1/review/home", "/api/v1/review/preferences",
+                        "/api/v1/review/groups/*", "/api/v1/review/requests/*").authenticated()
+                .requestMatchers(HttpMethod.PUT, "/api/v1/review/preferences").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/review/groups/start", "/api/v1/review/groups/*/pause",
+                        "/api/v1/review/groups/*/resume", "/api/v1/review/groups/*/retry", "/api/v1/review/groups/*/select",
+                        "/api/v1/review/groups/*/publish", "/api/v1/review/exercises/*/reveal",
+                        "/api/v1/review/exercises/*/correct", "/api/v1/review/exercises/*/reopen",
+                        "/api/v1/review/exercises/*/submit").authenticated()
                 .anyRequest().denyAll())
             .formLogin(form -> form.disable()).httpBasic(basic -> basic.disable()).requestCache(cache -> cache.disable())
             .logout(logout -> logout.logoutUrl("/api/v1/auth/logout").deleteCookies("readict-dev-session")

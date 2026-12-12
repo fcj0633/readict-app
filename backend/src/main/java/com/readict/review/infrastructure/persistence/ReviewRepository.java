@@ -1,6 +1,7 @@
 package com.readict.review.infrastructure.persistence;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -181,6 +182,41 @@ public class ReviewRepository {
 
     public void invalidateExercise(UUID userId, UUID exerciseId, Instant now) {
         requireUpdated(mapper.invalidateExercise(userId, exerciseId, now));
+    }
+
+
+    public void savePreferences(ReviewRows.UserState old, String zone, boolean audio, Instant at) {
+        requireUpdated(mapper.savePreferences(old.userId(), old.version(), zone, audio, at));
+    }
+
+    public void saveExerciseAnswer(ReviewRows.Exercise old, String status, long attempt, long answer,
+                                   UUID selected, LearningTask.Result result, Instant at) {
+        requireUpdated(mapper.saveExerciseAnswer(old, status, attempt, answer, selected,
+                result == null ? null : result.name(), at));
+    }
+
+    public void saveTaskTransition(ReviewRows.Task old, LearningTask next, Instant at) {
+        var first = next.firstObservation();
+        requireUpdated(mapper.saveTaskTransition(old, next.phase().name(), next.status().name(),
+                first == null ? null : first.rating() == LearningTask.Rating.AGAIN ? 1 : 3,
+                first == null ? null : first.observedAt(), first == null ? null : first.eventId(),
+                next.completedAt(), next.completionEventId(), at));
+    }
+
+    public void completeProfile(ReviewRows.Profile profile, UUID eventId, Instant at) {
+        requireUpdated(mapper.completeProfile(profile.userId(), profile.favoriteId(), profile.revision(), eventId, at));
+    }
+
+    public Instant latestPracticeTime(UUID userId, UUID taskId, UUID groupId) {
+        return mapper.latestPracticeTime(userId, taskId, groupId);
+    }
+
+    public List<ReviewRows.Candidate> listFavorites(UUID userId, UUID after, int limit) {
+        return mapper.listFavorites(userId, after, limit);
+    }
+
+    public long completionsOn(UUID userId, LocalDate day, LearningTask.Kind kind) {
+        return mapper.completionsOn(userId, day, kind.name());
     }
 
     private static void requireUpdated(int changed) {

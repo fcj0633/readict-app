@@ -1,5 +1,6 @@
 package com.readict.favorites.application;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,7 +22,13 @@ public class FavoriteReviewMaterials {
     public record Evidence(UUID datasetId, String provider, String version, String datasetVersion, String normalization,
                            String lemmaKey, String lemma, String firstSurface, String entryKey, String senseKey,
                            String lemmaMethod) {}
-    public record Example(UUID id, String kind, String sentence, String surface, Integer start, Integer end) {}
+    public record Translation(String text, String provider, Instant translatedAt) {}
+    public record Example(UUID id, String kind, String sentence, String surface, Integer start, Integer end,
+                          String bookTitle, Translation translation) {
+        public Example(UUID id, String kind, String sentence, String surface, Integer start, Integer end) {
+            this(id, kind, sentence, surface, start, end, null, null);
+        }
+    }
 
     public Evidence evidence(UUID user, UUID favorite) {
         var row = favorites.word(user, favorite, false);
@@ -41,8 +48,12 @@ public class FavoriteReviewMaterials {
     }
 
     private static Example example(Map<String, Object> row) {
+        var saved = text(row, "translation_snapshot");
+        var translation = saved == null || saved.isBlank() ? null : new Translation(saved, text(row, "translation_provider"),
+                row.get("translated_at") == null ? null : FavoriteRepository.time(row, "translated_at"));
         return new Example(id(row, "id"), text(row, "context_kind"), text(row, "sentence_snapshot"),
-                text(row, "surface_snapshot"), integer(row, "word_start"), integer(row, "word_end"));
+                text(row, "surface_snapshot"), integer(row, "word_start"), integer(row, "word_end"),
+                text(row, "book_title_snapshot"), translation);
     }
 
     private static Integer integer(Map<String, Object> row, String name) {

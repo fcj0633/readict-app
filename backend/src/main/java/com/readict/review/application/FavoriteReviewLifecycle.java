@@ -52,6 +52,10 @@ public class FavoriteReviewLifecycle {
         return enabled;
     }
 
+    public boolean reviewSchemaReady() {
+        return enabled;
+    }
+
     /** The favorite service owns the existing transaction and calls this before locking a book or favorite. */
     public <T> T withWrite(ReadictPrincipal principal, Function<Write, T> action) {
         return enabled ? coordinator.withUserLock(principal, user -> action.apply(new Write(user)))

@@ -78,7 +78,7 @@ public class ReviewExerciseService {
     public record Current(CurrentState state, Prompt prompt) {}
     public record Option(UUID id, String text) {}
     public record Context(UUID exampleId, String sentence, String surface, int start, int end) {}
-    public record Prompt(UUID exerciseId, UUID taskId, UUID groupId, String phase, QuestionType questionType, String state,
+    public record Prompt(UUID exerciseId, UUID taskId, UUID groupId, UUID favoriteId, String phase, QuestionType questionType, String state,
                          String slotRevision, String attemptRevision, String answerRevision, String headword, String ipa,
                          List<Option> options, Context context) {}
 
@@ -196,18 +196,7 @@ public class ReviewExerciseService {
                 var exercise = reviews.findExercise(principal.userId(), slot.exerciseId());
                 var frozen = authorizedFrozen(state, active, exercise);
                 if ("REVEALED".equals(exercise.status())) return new Current(CurrentState.REVEALED, null);
-                var type = QuestionType.valueOf(exercise.questionType());
-                var options = frozen.options().stream().map(option -> new Option(option.id(), option.text())).toList();
-                Context context = null;
-                if (type == QuestionType.CONTEXT_RECALL) {
-                    var example = materials.example(exercise.userId(), exercise.favoriteId(), exercise.exampleId());
-                    if (example == null) throw reconcile();
-                    context = new Context(example.id(), example.sentence(), example.surface(), example.start(), example.end());
-                }
-                return new Current(CurrentState.UNANSWERED, new Prompt(exercise.id(), exercise.taskId(), exercise.groupId(),
-                        exercise.phase(), type, exercise.status(), Long.toString(exercise.slotRevision()),
-                        Long.toString(exercise.attemptRevision()), Long.toString(exercise.answerRevision()),
-                        context == null ? frozen.headword() : null, context == null ? frozen.ipa() : null, options, context));
+                return new Current(CurrentState.UNANSWERED, prompt(exercise, frozen));
             });
         } catch (ReviewLexicon.Unavailable | DataAccessException unavailable) {
             return new Current(CurrentState.NEED_RECONCILE, null);
@@ -215,6 +204,21 @@ public class ReviewExerciseService {
             if ("REVIEW_RECONCILE_REQUIRED".equals(problem.code())) return new Current(CurrentState.NEED_RECONCILE, null);
             throw problem;
         }
+    }
+
+    Prompt prompt(ReviewRows.Exercise exercise, Frozen frozen) {
+        var type = QuestionType.valueOf(exercise.questionType());
+        var options = frozen.options().stream().map(option -> new Option(option.id(), option.text())).toList();
+        Context context = null;
+        if (type == QuestionType.CONTEXT_RECALL) {
+            var example = materials.example(exercise.userId(), exercise.favoriteId(), exercise.exampleId());
+            if (example == null) throw reconcile();
+            context = new Context(example.id(), example.sentence(), example.surface(), example.start(), example.end());
+        }
+        return new Prompt(exercise.id(), exercise.taskId(), exercise.groupId(), exercise.favoriteId(),
+                exercise.phase(), type, exercise.status(), Long.toString(exercise.slotRevision()),
+                Long.toString(exercise.attemptRevision()), Long.toString(exercise.answerRevision()),
+                context == null ? null : frozen.headword(), context == null ? null : frozen.ipa(), options, context);
     }
 
     /** RV-DEV-06 reads this only after its own ownership, current slot, version and eligibility checks. */
@@ -240,7 +244,7 @@ public class ReviewExerciseService {
         return confirm(Outcome.REUSED_EXERCISE, group, slot.taskId(), slot.exerciseId(), false);
     }
 
-    private Frozen authorizedFrozen(GroupTransactions.State state, Stamp active, ReviewRows.Exercise exercise) {
+    Frozen authorizedFrozen(GroupTransactions.State state, Stamp active, ReviewRows.Exercise exercise) {
         if (exercise == null || state.entry(exercise.taskId()).eligibility() != Eligibility.READY
                 || exercise.activeVersion() != active.activeVersion() || !exercise.datasetId().equals(active.dataset().id())
                 || !A1Rules.VERSION.equals(exercise.ruleVersion())
@@ -254,6 +258,11 @@ public class ReviewExerciseService {
         var frozen = readFrozen(exercise);
         if (!active.dataset().contentHash().equals(frozen.contentHash())) throw reconcile();
         return frozen;
+    }
+
+    boolean publicationInvalid(ReviewRows.Exercise exercise, long activeVersion) {
+        return exercise.activeVersion() != activeVersion || exercise.exampleId() != null
+                && !matchesExample(exercise.userId(), exercise.favoriteId(), exercise.exampleId(), exercise.exampleDigest());
     }
 
     private boolean matchesExample(UUID user, UUID favorite, UUID exampleId, byte[] digest) {

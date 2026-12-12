@@ -66,12 +66,19 @@ public class GroupStartService {
 
     /** Probe calls run outside the coordinator. They must return bounded, safe evidence and may report uncertainty. */
     public StartResult start(ReadictPrincipal principal, ReviewCommand command, UUID token, Probe probe) {
+        return start(principal, command, token, probe, false);
+    }
+
+    public StartResult start(ReadictPrincipal principal, ReviewCommand command, UUID token, Probe probe, boolean requireZone) {
         if (command.operation() != ReviewCommand.Operation.START) throw new IllegalArgumentException("Expected START");
         Kind kind = (Kind) command.body().get("kind");
         var begin = new ArrayList<Scan>(1);
         var initial = commands.execute(principal, command, scope -> {
             var existing = reviews.findActiveGroup(scope.userId(), kind);
             if (existing != null) return terminal(Outcome.REUSED_GROUP, existing.id(), false);
+            if (requireZone && ReviewTime.zone(reviews.findUserState(scope.userId()).zoneId()) == null) {
+                throw new ApiProblem(409, "REVIEW_ZONE_REQUIRED", "请先确认学习时区");
+            }
             long activeVersion = dictionary.activeVersion();
             Instant now = coordinator.now();
             Scan scan;
