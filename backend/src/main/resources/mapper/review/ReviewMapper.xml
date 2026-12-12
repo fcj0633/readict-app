@@ -1,0 +1,378 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.readict.review.infrastructure.persistence.mapper.ReviewMapper">
+  <resultMap id="userStateResult" type="com.readict.review.infrastructure.persistence.ReviewRows$UserState">
+    <constructor>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="zone_id" javaType="string"/>
+      <arg column="auto_audio" javaType="_boolean"/>
+      <arg column="version" javaType="_long"/>
+      <arg column="created_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="updated_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+  <sql id="userStateColumns">
+    user_id, zone_id, auto_audio, version, created_at, updated_at
+  </sql>
+
+  <resultMap id="profileResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Profile">
+    <constructor>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="lifecycle" javaType="string"/>
+      <arg column="favorite_created_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="first_completed_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="first_completion_event_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="revoked_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="revision" javaType="_long"/>
+    </constructor>
+  </resultMap>
+  <sql id="profileColumns">
+    favorite_id, user_id, lifecycle, favorite_created_at, first_completed_at, first_completion_event_id,
+    revoked_at, revision
+  </sql>
+
+  <resultMap id="taskResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Task">
+    <constructor>
+      <arg column="id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="kind" javaType="string"/>
+      <arg column="plan_generation" javaType="_long"/>
+      <arg column="original_due_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="phase" javaType="string"/>
+      <arg column="status" javaType="string"/>
+      <arg column="first_rating" javaType="int"/>
+      <arg column="first_observed_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="first_event_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="eligibility" javaType="string"/>
+      <arg column="block_reasons" javaType="string"/>
+      <arg column="eligibility_basis" javaType="string"/>
+      <arg column="checked_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="completed_event_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="completed_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="canceled_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="revision" javaType="_long"/>
+      <arg column="created_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="updated_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+  <sql id="taskColumns">
+    id, user_id, favorite_id, kind, plan_generation, original_due_at, phase, status, first_rating,
+    first_observed_at, first_event_id, eligibility, block_reasons, eligibility_basis, checked_at,
+    completed_event_id, completed_at, canceled_at, revision, created_at, updated_at
+  </sql>
+
+  <resultMap id="planResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Plan">
+    <constructor>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="generation" javaType="_long"/>
+      <arg column="model_version" javaType="string"/>
+      <arg column="due_policy_version" javaType="string"/>
+      <arg column="stability" javaType="_double"/>
+      <arg column="difficulty" javaType="_double"/>
+      <arg column="model_state" javaType="string"/>
+      <arg column="model_step" javaType="int"/>
+      <arg column="model_card_id" javaType="_int"/>
+      <arg column="last_review_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="raw_due_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="actual_due_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="last_completion_event_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="revision" javaType="_long"/>
+      <arg column="updated_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+  <sql id="planColumns">
+    favorite_id, user_id, generation, model_version, due_policy_version, stability, difficulty, model_state,
+    model_step, model_card_id, last_review_at, raw_due_at, actual_due_at, last_completion_event_id,
+    revision, updated_at
+  </sql>
+
+  <resultMap id="groupResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Group">
+    <constructor>
+      <arg column="id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="kind" javaType="string"/>
+      <arg column="status" javaType="string"/>
+      <arg column="original_size" javaType="_int"/>
+      <arg column="practice_seq" javaType="_long"/>
+      <arg column="error_count" javaType="_long"/>
+      <arg column="wait_high_water" javaType="_long"/>
+      <arg column="slot_task_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="slot_exercise_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="slot_revision" javaType="_long"/>
+      <arg column="revision" javaType="_long"/>
+      <arg column="outcome" javaType="string"/>
+      <arg column="settlement_json" javaType="string"/>
+      <arg column="ended_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="created_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="updated_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+  <sql id="groupColumns">
+    id, user_id, kind, status, original_size, practice_seq, error_count, wait_high_water, slot_task_id,
+    slot_exercise_id, slot_revision, revision, outcome, settlement_json, ended_at, created_at, updated_at
+  </sql>
+
+  <resultMap id="memberResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Member">
+    <constructor>
+      <arg column="group_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="task_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="initial_position" javaType="_int"/>
+      <arg column="wait_order" javaType="_long"/>
+      <arg column="last_practice_seq" javaType="long"/>
+      <arg column="disposition" javaType="string"/>
+      <arg column="holds_task" javaType="_boolean"/>
+    </constructor>
+  </resultMap>
+  <sql id="memberColumns">
+    group_id, task_id, user_id, favorite_id, initial_position, wait_order, last_practice_seq, disposition,
+    holds_task
+  </sql>
+
+  <resultMap id="exerciseResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Exercise">
+    <constructor>
+      <arg column="id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="group_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="task_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="phase" javaType="string"/>
+      <arg column="status" javaType="string"/>
+      <arg column="question_type" javaType="string"/>
+      <arg column="fallback_reason" javaType="string"/>
+      <arg column="dataset_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="active_version" javaType="_long"/>
+      <arg column="rule_version" javaType="string"/>
+      <arg column="slot_revision" javaType="_long"/>
+      <arg column="attempt_revision" javaType="_long"/>
+      <arg column="answer_revision" javaType="_long"/>
+      <arg column="frozen_payload" javaType="string"/>
+      <arg column="correct_option_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="example_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="example_digest" javaType="_byte[]"/>
+      <arg column="selected_option_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="provisional_result" javaType="string"/>
+      <arg column="created_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="updated_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="closed_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+  <sql id="exerciseColumns">
+    id, user_id, group_id, task_id, favorite_id, phase, status, question_type, fallback_reason, dataset_id,
+    active_version, rule_version, slot_revision, attempt_revision, answer_revision, frozen_payload,
+    correct_option_id, example_id, example_digest, selected_option_id, provisional_result, created_at,
+    updated_at, closed_at
+  </sql>
+
+  <resultMap id="eventResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Event">
+    <constructor>
+      <arg column="id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="exercise_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="group_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="task_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="group_seq" javaType="_long"/>
+      <arg column="phase" javaType="string"/>
+      <arg column="result" javaType="string"/>
+      <arg column="attempt_revision" javaType="_long"/>
+      <arg column="answer_revision" javaType="_long"/>
+      <arg column="occurred_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="completion_kind" javaType="string"/>
+      <arg column="learning_date" javaType="java.time.LocalDate"/>
+      <arg column="learning_zone" javaType="string"/>
+      <arg column="long_term_rating" javaType="int"/>
+      <arg column="observed_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+      <arg column="produced_generation" javaType="long"/>
+      <arg column="plan_snapshot" javaType="string"/>
+    </constructor>
+  </resultMap>
+  <sql id="eventColumns">
+    id, user_id, exercise_id, group_id, task_id, favorite_id, group_seq, phase, result, attempt_revision,
+    answer_revision, occurred_at, completion_kind, learning_date, learning_zone, long_term_rating,
+    observed_at, produced_generation, plan_snapshot
+  </sql>
+
+  <resultMap id="receiptResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Receipt">
+    <constructor>
+      <arg column="user_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="request_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="operation" javaType="string"/>
+      <arg column="request_hash" javaType="_byte[]"/>
+      <arg column="group_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="task_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="exercise_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="formal_event_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="confirmation_json" javaType="string"/>
+      <arg column="confirmed_at" javaType="java.time.Instant" typeHandler="com.readict.shared.persistence.typehandler.UtcInstantTypeHandler"/>
+    </constructor>
+  </resultMap>
+  <sql id="receiptColumns">
+    user_id, request_id, operation, request_hash, group_id, task_id, exercise_id, formal_event_id,
+    confirmation_json, confirmed_at
+  </sql>
+
+  <insert id="initializeUserState">
+    INSERT INTO review_user_state (user_id, created_at, updated_at)
+    VALUES (
+      #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{now,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    )
+    ON DUPLICATE KEY UPDATE user_id = review_user_state.user_id
+  </insert>
+
+  <select id="findUserState" resultMap="userStateResult">
+    SELECT <include refid="userStateColumns"/>
+    FROM review_user_state
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="lockUserState" resultMap="userStateResult">
+    SELECT <include refid="userStateColumns"/>
+    FROM review_user_state
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+    FOR UPDATE
+  </select>
+
+  <select id="findProfile" resultMap="profileResult">
+    SELECT <include refid="profileColumns"/>
+    FROM review_profile
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findTaskByObligation" resultMap="taskResult">
+    SELECT <include refid="taskColumns"/>
+    FROM review_task
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND plan_generation = #{planGeneration,jdbcType=BIGINT}
+  </select>
+
+  <select id="findOpenTask" resultMap="taskResult">
+    SELECT <include refid="taskColumns"/>
+    FROM review_task
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND open_favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findPlan" resultMap="planResult">
+    SELECT <include refid="planColumns"/>
+    FROM review_plan
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND favorite_id = #{favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findGroup" resultMap="groupResult">
+    SELECT <include refid="groupColumns"/>
+    FROM review_group
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND id = #{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findMember" resultMap="memberResult">
+    SELECT <include refid="memberColumns"/>
+    FROM review_group_member
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND group_id = #{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND task_id = #{taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findExercise" resultMap="exerciseResult">
+    SELECT <include refid="exerciseColumns"/>
+    FROM review_exercise
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND id = #{exerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findEventByExercise" resultMap="eventResult">
+    SELECT <include refid="eventColumns"/>
+    FROM review_event
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND exercise_id = #{exerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <select id="findReceipt" resultMap="receiptResult">
+    SELECT <include refid="receiptColumns"/>
+    FROM review_receipt
+    WHERE user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND request_id = #{requestId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+
+  <insert id="insertProfile">
+    INSERT INTO review_profile (<include refid="profileColumns"/>)
+    VALUES (
+      #{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.lifecycle,jdbcType=VARCHAR},
+      #{row.favoriteCreatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.firstCompletedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.firstCompletionEventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.revokedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.revision,jdbcType=BIGINT}
+    )
+  </insert>
+
+  <insert id="insertTask">
+    INSERT INTO review_task (<include refid="taskColumns"/>)
+    VALUES (
+      #{row.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.kind,jdbcType=VARCHAR}, #{row.planGeneration,jdbcType=BIGINT},
+      #{row.originalDueAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.phase,jdbcType=VARCHAR}, #{row.status,jdbcType=VARCHAR}, #{row.firstRating,jdbcType=INTEGER},
+      #{row.firstObservedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.firstEventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.eligibility,jdbcType=VARCHAR}, #{row.blockReasons,jdbcType=VARCHAR},
+      #{row.eligibilityBasis,jdbcType=VARCHAR},
+      #{row.checkedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.completedEventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.completedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.canceledAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.revision,jdbcType=BIGINT},
+      #{row.createdAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.updatedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    )
+  </insert>
+
+  <insert id="insertEvent">
+    INSERT INTO review_event (<include refid="eventColumns"/>)
+    VALUES (
+      #{row.id,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.exerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.favoriteId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.groupSeq,jdbcType=BIGINT}, #{row.phase,jdbcType=VARCHAR}, #{row.result,jdbcType=VARCHAR},
+      #{row.attemptRevision,jdbcType=BIGINT}, #{row.answerRevision,jdbcType=BIGINT},
+      #{row.occurredAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.completionKind,jdbcType=VARCHAR}, #{row.learningDate,jdbcType=DATE},
+      #{row.learningZone,jdbcType=VARCHAR}, #{row.longTermRating,jdbcType=INTEGER},
+      #{row.observedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler},
+      #{row.producedGeneration,jdbcType=BIGINT}, #{row.planSnapshot,jdbcType=VARCHAR}
+    )
+  </insert>
+
+  <insert id="insertReceipt">
+    INSERT INTO review_receipt (<include refid="receiptColumns"/>)
+    VALUES (
+      #{row.userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.requestId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.operation,jdbcType=VARCHAR}, #{row.requestHash,jdbcType=BINARY},
+      #{row.groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.taskId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.exerciseId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.formalEventId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler},
+      #{row.confirmationJson,jdbcType=VARCHAR},
+      #{row.confirmedAt,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+    )
+  </insert>
+
+</mapper>
