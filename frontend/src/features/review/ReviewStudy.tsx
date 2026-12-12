@@ -82,20 +82,22 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
 
   async function load(signal: AbortSignal, resume: boolean) {
     setNote(null);
+    let latest: Group | null = null;
+    if (controller.pending(kind)) {
+      const resolution = await controller.recover(kind, false, signal);
+      if (resolution.state !== 'confirmed') return;
+      latest = await afterWrite(resolution, signal);
+      if (latest?.status === 'TERMINAL') return;
+    }
+
     const home = await reviewApi.home(signal);
     signal.throwIfAborted();
     setAutoAudio(home.preferences.autoAudio);
-    const current = controller.pending(kind);
     const wanted = entry.current.groupId;
-    const id = current?.groupId ?? (typeof wanted === 'string' && UUID.test(wanted) ? wanted : null)
+    const id = (typeof wanted === 'string' && UUID.test(wanted) ? wanted : null)
       ?? controller.savedGroup(kind) ?? homeKind(home, kind).activeGroup?.groupId;
-    let latest = id ? await fetchGroup(id, signal) : null;
+    if (!latest && id) latest = await fetchGroup(id, signal);
     setLoaded(true);
-    if (current) {
-      const resolution = await controller.recover(kind, false, signal);
-      if (resolution.state !== 'confirmed') return;
-      latest = await afterWrite(resolution, signal) ?? latest;
-    }
     if (!latest) return;
     if (latest.status === 'PAUSED' && resume) latest = await afterWrite(await groupCommand(latest, 'RESUME', signal), signal) ?? latest;
     await prepare(latest, signal);
