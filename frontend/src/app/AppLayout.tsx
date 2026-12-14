@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Brand } from '../components/ui/Brand';
 import { UserMenu } from './UserMenu';
@@ -12,9 +12,25 @@ export function RouteEffects() {
   }, [pathname]);
   return null;
 }
-export function AppLayout() {
+export function AppHeader({ children }: { children?: ReactNode }) {
   const { count } = useReviewBadge();
-  return <div className="app-shell app-surface"><header className="app-header"><div className="app-header-inner"><Brand /><nav aria-label="主导航"><NavLink to="/books">我的书架</NavLink><NavLink to="/favorites">我的收藏</NavLink><NavLink to="/review">单词学习{count !== null && count > 0 && <span className="review-nav-count" aria-label={'待复习 ' + count + ' 词'}>{count}</span>}</NavLink></nav><UserMenu /></div></header><main className="app-content"><Outlet /></main><footer className="app-footer"><span>Readict</span><span>读原文，也读懂每一个词。</span><NavLink to="/account">账户与设置</NavLink></footer></div>;
+  return <header className="app-header">
+    <div className="app-header-inner">
+      <Brand />
+      <nav aria-label="主导航">
+        <NavLink to="/books">我的书架</NavLink>
+        <NavLink to="/favorites">我的收藏</NavLink>
+        <NavLink to="/review">单词学习{count !== null && count > 0 &&
+          <span className="review-nav-count" aria-label={'待复习 ' + count + ' 词'}>{count}</span>}
+        </NavLink>
+      </nav>
+      {children}
+      <UserMenu />
+    </div>
+  </header>;
+}
+export function AppLayout() {
+  return <div className="app-shell app-surface"><AppHeader /><main className="app-content"><Outlet /></main><footer className="app-footer"><span>Readict</span><span>读原文，也读懂每一个词。</span><NavLink to="/account">账户与设置</NavLink></footer></div>;
 }
 export function AuthLayout() {
   return <div className="auth-shell app-surface"><header className="auth-header"><Brand /></header><main className="auth-content"><Outlet /></main><footer className="app-footer"><span>Readict</span><span>把阅读的时间留给自己。</span></footer></div>;

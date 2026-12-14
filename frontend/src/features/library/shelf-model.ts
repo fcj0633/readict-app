@@ -14,3 +14,12 @@ export async function findContinue(fetch:(cursor:string|null)=>Promise<Shelf>,si
  cursor=page.nextCursor;if(cursor)cursors.add(cursor);
  }while(cursor);return first;
 }
+
+const tones = ['pine', 'claret', 'navy', 'ochre', 'plum'] as const;
+
+// UUIDs with the same prefix should still yield different jackets.
+export function coverTone(id: string) {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return tones[hash % tones.length];
+}
