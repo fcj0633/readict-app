@@ -50,6 +50,7 @@ export function ReviewHome() {
   const [home, setHome] = useState<Home | null>(null);
   const [groupProgress, setGroupProgress] = useState<Partial<Record<Kind, { completed: number; size: number }>>>({});
   const [outcome, setOutcome] = useState<Resolution | null>(null);
+  const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [zoneId, setZoneId] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
 
@@ -95,17 +96,47 @@ export function ReviewHome() {
   }, [run, setCount]);
 
   function chooseSources(keys: string) {
+    if (!home || keys === home.sourceKeys) return;
     void run(async signal => {
       setOutcome(null);
-      const latest = await readHome(signal, keys);
-      signal.throwIfAborted();
-      if (!latest.initial.activeGroup && latest.sourceKeys === keys) controller.rememberSources(keys);
+      setSourceMessage(null);
+      const active = home.initial.activeGroup;
+      if (!active) {
+        const latest = await readHome(signal, keys);
+        if (!latest.initial.activeGroup && latest.sourceKeys === keys) controller.rememberSources(keys);
+        return;
+      }
+
+      setSourceMessage('正在切换书籍…');
+      try {
+        const latest = await reviewApi.home(signal, keys);
+        signal.throwIfAborted();
+        const current = latest.initial.activeGroup;
+        if (current?.groupId !== active.groupId || current.groupRevision !== active.groupRevision) {
+          await readHome(signal);
+          setSourceMessage('当前学习组已变化，请重新选择书籍。');
+          return;
+        }
+        const switched = await startReview(controller, latest, 'INITIAL', signal, active.groupId);
+        signal.throwIfAborted();
+        if (switched.state === 'confirmed' && switched.original.groupId) {
+          await readHome(signal, keys);
+          setSourceMessage(null);
+        } else {
+          setOutcome(switched);
+          setSourceMessage(switched.state === 'confirmed' ? '保留当前学习组。' : null);
+        }
+      } catch (failure) {
+        if (!signal.aborted) setSourceMessage(null);
+        throw failure;
+      }
     });
   }
 
   function open(kind: Kind) {
     void run(async signal => {
       setOutcome(null);
+      setSourceMessage(null);
       if (controller.pending(kind)) {
         const recovered = await controller.recover(kind, true, signal);
         signal.throwIfAborted();
@@ -154,6 +185,7 @@ export function ReviewHome() {
     <p className="intro">从收藏的单词开始学习与复习。</p>
     {Boolean(error) && <Notice>{issueText(error)}{home && ' 当前显示上次读取的学习状态。'}</Notice>}
     {startNotice && <Notice>{startNotice}</Notice>}
+    {sourceMessage && <p className="intro" role="status">{sourceMessage}</p>}
     <dl className="today">{kinds.map(kind => <div key={kind}><dt>{todayLabel[kind]}</dt>
       <dd>{home ? homeKind(home, kind).completedToday ?? '—' : '—'}</dd></div>)}</dl>
     <div className="entries">{kinds.map(kind => {
@@ -171,14 +203,13 @@ export function ReviewHome() {
         <div className="entry-heading">
           <h2>{studyTitle[kind]}</h2>
           {initial && home && (home.sources.length > 0 || home.sourceKeys)
-            ? <SourcePicker home={home} disabled={busy || !!info?.activeGroup || !!pending} onApply={chooseSources} />
+            ? <SourcePicker home={home} disabled={busy || !!pending} onApply={chooseSources} switching={!!info?.activeGroup} />
             : !initial && <span>全部书籍 · 已到期</span>}
         </div>
         <p className="entry-count"><strong>{remaining ?? '—'}</strong><span>词待{word}</span></p>
         <div className="entry-notes">
           {!info && <p>{busy ? '正在读取学习状态…' : '学习状态暂时无法读取'}</p>}
           {pending && <p className="warn-text">{pending.scanToken ? '还有收藏待核验。' : '有一次操作尚未确认。'}</p>}
-          {initial && info?.activeGroup && <p>可在学习页切换书籍</p>}
           {lost && <p className="warn-text">部分来源已移除，请重新选择书籍。</p>}
           {progress && <p>当前组完成 {progress.completed} / {progress.size} 词</p>}
           {!progress && info?.activeGroup && <p>{info.activeGroup.status === 'PAUSED' ? '当前组已暂停' : '有一组正在学习'}</p>}
