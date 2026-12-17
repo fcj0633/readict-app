@@ -8,14 +8,18 @@ import java.util.UUID;
 import com.readict.review.domain.learning.LearningTask;
 import com.readict.shared.web.ApiProblem;
 import com.readict.review.infrastructure.persistence.mapper.ReviewMapper;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Repository;
 
 @Repository
+@DependsOn("flywayInitializer")
 public class ReviewRepository {
     private final ReviewMapper mapper;
+    private final boolean supportsSources;
 
     public ReviewRepository(ReviewMapper mapper) {
         this.mapper = mapper;
+        this.supportsSources = mapper.supportsInitialSources();
     }
 
     public ReviewRows.UserState findUserState(UUID userId) {
@@ -127,9 +131,22 @@ public class ReviewRepository {
         return mapper.findAffectedGroups(userId, favoriteId);
     }
 
-    public List<ReviewRows.Candidate> scanCandidates(UUID userId, LearningTask.Kind kind, Instant cutoff,
+    public List<ReviewRows.Source> sources(UUID userId) {
+        return supportsSources ? mapper.sources(userId) : List.of();
+    }
+
+    public String groupSources(UUID userId, UUID groupId) {
+        String keys = supportsSources ? mapper.groupSources(userId, groupId) : null;
+        return keys == null ? "" : keys;
+    }
+
+    public void saveGroupSources(UUID userId, UUID groupId, String keys) {
+        if (mapper.saveGroupSources(userId, groupId, keys) != 1) throw new IllegalStateException("Missing new group");
+    }
+
+    public List<ReviewRows.Candidate> scanCandidates(List<String> keys, UUID userId, LearningTask.Kind kind, Instant cutoff,
                                                     ReviewRows.Candidate after, int limit) {
-        return mapper.scanCandidates(userId, kind == LearningTask.Kind.INITIAL, cutoff, after, limit);
+        return mapper.scanCandidates(keys, userId, kind == LearningTask.Kind.INITIAL, cutoff, after, limit);
     }
 
     public boolean hasUnsortableDue(UUID userId) {

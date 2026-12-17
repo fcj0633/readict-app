@@ -30,6 +30,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -85,8 +86,8 @@ public class ReviewController {
     public record RequestStatus(String status, Confirmation confirmation) {}
 
     @GetMapping("/home")
-    public ResponseEntity<?> home(Authentication auth) {
-        return ok(views.home(principal(auth)));
+    public ResponseEntity<?> home(Authentication auth, @RequestParam(defaultValue = "") String sourceKeys) {
+        return ok(views.home(principal(auth), sourceKeys));
     }
 
     @GetMapping("/preferences")

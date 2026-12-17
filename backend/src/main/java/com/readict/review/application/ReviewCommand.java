@@ -22,7 +22,7 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
 
     public enum Operation {
         PUT_PREFERENCES(false, Set.of("expectedUserVersion", "autoAudio", "zoneId")),
-        START(false, Set.of("kind", "expectedUserVersion")),
+        START(false, Set.of("kind", "expectedUserVersion", "sourceKeys")),
         RESUME(true, GROUP_VERSION), PAUSE(true, GROUP_VERSION), RETRY(true, GROUP_VERSION),
         SELECT(true, GROUP_VERSION), PUBLISH(true, Set.of("slotRevision")),
         REVEAL(true, Set.of("slotRevision", "attemptRevision", "action", "optionId")),
@@ -48,7 +48,13 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
         var typed = new TreeMap<String, Object>();
         for (String field : operation.fields) {
             Object value = body.get(field);
-            validate(field, value);
+            if ("sourceKeys".equals(field)) {
+                if (!body.containsKey(field)) continue; // Preserve V14 fingerprints.
+                if (body.get("kind") != Kind.INITIAL || !(value instanceof String keys) || keys.isEmpty()) {
+                    throw new IllegalArgumentException("Only initial groups accept a non-empty source filter");
+                }
+                value = InitialSources.canonical(keys);
+            } else validate(field, value);
             typed.put(field, value);
         }
         if (operation == Operation.REVEAL
@@ -70,6 +76,10 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
         if (!valid) {
             throw new IllegalArgumentException("Invalid review command field: " + field);
         }
+    }
+
+    public String sourceKeys() {
+        return body.containsKey("sourceKeys") ? (String) body.get("sourceKeys") : "";
     }
 
     public byte[] fingerprint() {

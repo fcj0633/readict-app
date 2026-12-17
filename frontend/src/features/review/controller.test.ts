@@ -82,3 +82,25 @@ test('question decoder keeps opaque options and fences answer-bearing or malform
   assert.throws(() => decodeExercise({ ...prompt, correctOptionId: exerciseId }));
   assert.throws(() => decodeExercise({ ...prompt, options: [prompt.options[0], ...prompt.options.slice(0, 3)] }));
 });
+
+test('scoped start keeps the entire canonical selection across scan, reload and retry', async () => {
+  const storage = memory();
+  const sent: Command[] = [];
+  const keys = ['a'.repeat(64), 'b'.repeat(64)].join(',');
+  const api = {
+    async lookup() { return { status: 'NOT_FOUND_YET' as const, confirmation: null }; },
+    async write(command: Command): Promise<CommandResult> {
+      sent.push(command);
+      return { confirmation: null, result: 'SCAN_MORE', nextAction: 'CONTINUE_SCAN', scanToken: groupId };
+    },
+  };
+  const first = new ReviewController('scope', storage, api, () => requestId);
+  const signal = new AbortController().signal;
+  await first.execute('INITIAL', { operation: 'START', target: null, groupId: null,
+    body: { kind: 'INITIAL', expectedUserVersion: '1', sourceKeys: keys } }, signal);
+  const reloaded = new ReviewController('scope', storage, api);
+  assert.equal(reloaded.pending('DUE'), null);
+  await reloaded.recover('INITIAL', true, signal);
+  assert.deepEqual(sent[1], { ...sent[0], scanToken: groupId });
+  assert.equal(sent[1].body.sourceKeys, keys);
+});

@@ -29,7 +29,7 @@ record ReviewRequest(ReviewCommand command, UUID scanToken) {
             if (node == null || !node.isObject()) throw invalid();
             Set<String> fields = switch (operation) {
                 case PUT_PREFERENCES -> Set.of("expectedUserVersion", "autoAudio", "zoneId");
-                case START -> Set.of("expectedUserVersion", "kind", "scanToken");
+                case START -> Set.of("expectedUserVersion", "kind", "scanToken", "sourceKeys");
                 case RESUME, PAUSE, RETRY, SELECT -> Set.of("expectedGroupRevision");
                 case PUBLISH -> Set.of("slotRevision");
                 case REVEAL -> Set.of("slotRevision", "attemptRevision", "action", "optionId");
@@ -45,7 +45,7 @@ record ReviewRequest(ReviewCommand command, UUID scanToken) {
                 else values.put(key, decodeField(key, value));
             }
             for (String field : fields) {
-                if (!node.has(field) && !Set.of("optionId", "scanToken").contains(field)) throw invalid();
+                if (!node.has(field) && !Set.of("optionId", "scanToken", "sourceKeys").contains(field)) throw invalid();
             }
             return new ReviewRequest(new ReviewCommand(uuid(requestId), operation, target, values), scan);
         } catch (JacksonException | IllegalArgumentException malformed) {
@@ -57,6 +57,7 @@ record ReviewRequest(ReviewCommand command, UUID scanToken) {
         return switch (key) {
             case "kind" -> Kind.valueOf(string(value));
             case "action" -> Action.valueOf(string(value));
+            case "sourceKeys" -> string(value);
             case "zoneId" -> value.isNull() ? null : string(value);
             case "optionId" -> value.isNull() ? null : uuid(string(value));
             case "autoAudio" -> {

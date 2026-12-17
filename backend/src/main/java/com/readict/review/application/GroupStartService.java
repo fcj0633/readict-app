@@ -75,7 +75,14 @@ public class GroupStartService {
         var begin = new ArrayList<Scan>(1);
         var initial = commands.execute(principal, command, scope -> {
             var existing = reviews.findActiveGroup(scope.userId(), kind);
-            if (existing != null) return terminal(Outcome.REUSED_GROUP, existing.id(), false);
+            if (existing != null) return reuse(existing, command);
+            if (!command.sourceKeys().isEmpty()) {
+                var validKeys = reviews.sources(scope.userId()).stream().map(ReviewRows.Source::sourceKey)
+                        .collect(java.util.stream.Collectors.toSet());
+                if (!validKeys.containsAll(InitialSources.keys(command.sourceKeys()))) {
+                    throw new ApiProblem(409, "REVIEW_SOURCE_UNAVAILABLE", "新词来源已变化，请重新选择书籍");
+                }
+            }
             if (requireZone && ReviewTime.zone(reviews.findUserState(scope.userId()).zoneId()) == null) {
                 throw new ApiProblem(409, "REVIEW_ZONE_REQUIRED", "请先确认学习时区");
             }
@@ -106,7 +113,8 @@ public class GroupStartService {
         long version = scan.version();
         int checked = 0;
         while (checked < BUDGET && ready.size() < GroupSchedule.MAX_MEMBERS) {
-            var page = reviews.scanCandidates(scan.userId(), kind, scan.cutoff(), after, PAGE_SIZE);
+            var page = reviews.scanCandidates(InitialSources.keys(command.sourceKeys()), scan.userId(), kind,
+                    scan.cutoff(), after, PAGE_SIZE);
             for (var candidate : page) {
                 var input = inspect(scan, candidate);
                 var proof = probe.verify(input);
@@ -167,7 +175,7 @@ public class GroupStartService {
     private StartResult finish(ReadictPrincipal principal, Scan scan) {
         var outcome = commands.execute(principal, scan.command(), scope -> {
             var existing = reviews.findActiveGroup(scope.userId(), scan.kind());
-            if (existing != null) return terminal(Outcome.REUSED_GROUP, existing.id(), false);
+            if (existing != null) return reuse(existing, scan.command());
             requireCurrent(scope, dictionary.lockActiveVersionForShare(), scan);
             if (!scan.expiresAt().isAfter(coordinator.now())) throw expired();
             if (scan.ready().isEmpty()) {
@@ -178,6 +186,9 @@ public class GroupStartService {
             int size = scan.ready().size();
             reviews.insertGroup(new ReviewRows.Group(groupId, scope.userId(), scan.kind().name(), "ACTIVE",
                     size, 0, 0, size, null, null, 0, 1, null, null, null, now, now));
+            if (!scan.command().sourceKeys().isEmpty()) {
+                reviews.saveGroupSources(scope.userId(), groupId, scan.command().sourceKeys());
+            }
             int position = 0;
             for (var candidate : scan.ready()) {
                 verifyCandidate(scan, candidate.input());
@@ -193,6 +204,13 @@ public class GroupStartService {
 
     private static void requireCurrent(Scope scope, long activeVersion, Scan scan) {
         if (scope.userVersion() != scan.version() || activeVersion != scan.activeVersion()) throw stale();
+    }
+
+    private Terminal reuse(ReviewRows.Group group, ReviewCommand command) {
+        if (!command.sourceKeys().equals(reviews.groupSources(group.userId(), group.id()))) {
+            throw new ApiProblem(409, "REVIEW_SCOPE_CONFLICT", "已有其他来源的新词组，请先完成当前组");
+        }
+        return terminal(Outcome.REUSED_GROUP, group.id(), false);
     }
 
     private static Terminal terminal(Outcome outcome, UUID groupId, boolean changed) {

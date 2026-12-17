@@ -116,7 +116,9 @@ public class ReviewExerciseService {
         Ticket ticket = prepare.get();
         UUID user = ticket.input().obligation().userId();
         UUID favorite = ticket.input().obligation().favoriteId();
-        var material = materials.resolve(user, favorite, ticket.stamp().activeVersion(), ticket.slot().phase().name().equals("N2"));
+        boolean withContext = ticket.slot().phase().name().equals("N2");
+        var material = materials.resolve(user, favorite, ticket.stamp().activeVersion(), withContext,
+                withContext ? reviews.groupSources(user, command.targetId()) : "");
         if (material instanceof Retry uncertain) {
             if ("DICTIONARY_STALE".equals(uncertain.reason())) throw stale();
             if ("FAVORITE_STATE_CHANGED".equals(uncertain.reason())) throw reconcile();

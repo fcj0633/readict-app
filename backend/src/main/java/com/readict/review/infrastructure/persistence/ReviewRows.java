@@ -13,6 +13,7 @@ public final class ReviewRows {
             Instant updatedAt
     ) {}
 
+    public record Source(UUID favoriteId, String sourceKey, String title) {}
     public record Candidate(UUID favoriteId, Instant createdAt, Instant sortAt) {}
 
     public record Profile(

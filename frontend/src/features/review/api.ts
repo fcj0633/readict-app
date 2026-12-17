@@ -31,10 +31,20 @@ const nextAction = choice('SELECT', 'PUBLISH', 'REVEAL', 'SUBMIT', 'RESUME', 'NE
 const stamp = { userVersion: version, serverNow: time, learningDate: maybe(day) };
 const prefs = { autoAudio: bool, zoneId: maybe(text) };
 const preferences = row({ ...stamp, ...prefs });
-const active = row({ groupId: uuid, status: choice('ACTIVE', 'PAUSED'), groupRevision: version });
+const sourceKey = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : invalid();
+export function sourceKeys(value: unknown): string {
+  if (value === undefined || value === '') return '';
+  const parts = text(value).split(',').map(sourceKey);
+  if (parts.length > 64 || [...new Set(parts)].sort().join(',') !== value) return invalid();
+  return parts.join(',');
+}
+const sources = list(row({ key: sourceKey, title: text, pending: maybe(count) }));
+const active = row({ sourceKeys, groupId: uuid, status: choice('ACTIVE', 'PAUSED'), groupRevision: version });
 const homeKind = row({ pending: maybe(count), blocked: maybe(count), unchecked: maybe(count), completedToday: maybe(count), activeGroup: maybe(active) });
 export const decodeHome = row({
   ...stamp, zoneId: maybe(text), countsStatus: choice('CONFIRMED', 'PARTIAL_UNKNOWN'),
+  sourceKeys, sources: (value: unknown) => value === undefined ? [] : sources(value),
+  allInitialPending: (value: unknown) => value === undefined ? null : maybe(count)(value),
   initial: homeKind, due: homeKind, anomalies: row({ unknownDue: count, identity: count }), preferences: row(prefs),
 });
 const progress = row({ N: count, R: count, C: count, B: maybe(count), P: version, E: version, unknown: count });
@@ -83,7 +93,7 @@ export function decodeExercise(value: unknown): Exercise {
   return answer;
 }
 const groupRow = row({
-  ...stamp, groupId: uuid, kind, status, groupRevision: version, progress,
+  ...stamp, groupId: uuid, kind, sourceKeys, status, groupRevision: version, progress,
   slot: maybe(slot), exercise: maybe(decodeExercise), settlement: maybe(settlement), nextAction,
 });
 export function decodeGroup(value: unknown): Group {
@@ -144,7 +154,8 @@ function within(signal?: AbortSignal, extended = false) {
 }
 
 export const reviewApi = {
-  home: (signal?: AbortSignal) => request('/review/home', decodeHome, { signal: within(signal) }),
+  home: (signal?: AbortSignal, keys = '') => request('/review/home' + (keys ? '?sourceKeys=' + sourceKeys(keys) : ''),
+    decodeHome, { signal: within(signal) }),
   settings: (signal?: AbortSignal) => request('/review/preferences', preferences, { signal: within(signal) }),
   group: (groupId: string, signal?: AbortSignal) => request('/review/groups/' + uuid(groupId), decodeGroup, { signal: within(signal) }),
   lookup: (requestId: string, signal?: AbortSignal) => request('/review/requests/' + uuid(requestId), value => {

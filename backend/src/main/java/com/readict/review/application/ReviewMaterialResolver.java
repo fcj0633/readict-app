@@ -55,18 +55,22 @@ public class ReviewMaterialResolver {
     public record Retry(String reason) implements Material {}
 
     public Material resolve(UUID user, UUID favorite, long expectedVersion, boolean withContext) {
+        return resolve(user, favorite, expectedVersion, withContext, "");
+    }
+
+    Material resolve(UUID user, UUID favorite, long expectedVersion, boolean withContext, String sourceKeys) {
         try {
             var stamp = lexicon.active();
             if (stamp.activeVersion() != expectedVersion) return new Retry("DICTIONARY_STALE");
             var evidence = favorites.evidence(user, favorite);
             if (evidence == null) return new Retry("FAVORITE_STATE_CHANGED");
-            return resolve(user, favorite, stamp, evidence, withContext);
+            return resolve(user, favorite, stamp, evidence, withContext, sourceKeys);
         } catch (ReviewLexicon.Unavailable | DictionaryFailure | DataAccessException trouble) {
             return new Retry("DICTIONARY_RETRY_REQUIRED");
         }
     }
 
-    private Material resolve(UUID user, UUID favorite, Stamp stamp, Evidence evidence, boolean withContext) {
+    private Material resolve(UUID user, UUID favorite, Stamp stamp, Evidence evidence, boolean withContext, String sourceKeys) {
         var dataset = stamp.dataset();
         if (evidence.datasetId() == null || evidence.lemmaKey() == null || evidence.entryKey() == null
                 || evidence.senseKey() == null || evidence.lemmaMethod() == null
@@ -106,24 +110,26 @@ public class ReviewMaterialResolver {
         if (usable.isEmpty()) return new Blocked(stamp, evidence, "NO_READABLE_MEANING");
         var first = entries.getFirst();
         Example example = withContext ? examples(user, favorite, dataset, evidence,
-                entries.stream().map(ReviewLexicon.Entry::id).toList(), 1).stream().findFirst().orElse(null) : null;
+                entries.stream().map(ReviewLexicon.Entry::id).toList(), 1, sourceKeys).stream().findFirst().orElse(null) : null;
         return new Ready(stamp, evidence, first.headword(), first.ipa(), ordered, usable,
                 sha(List.of(dataset.id(), dataset.contentHash(), evidence, ordered)), example);
     }
 
-    List<Example> feedbackExamples(UUID user, UUID favorite, Ready ready) {
+    List<Example> feedbackExamples(UUID user, UUID favorite, Ready ready, String sourceKeys) {
         return examples(user, favorite, ready.stamp().dataset(), ready.evidence(),
-                ready.legal().stream().map(Sense::entryId).distinct().toList(), 3);
+                ready.legal().stream().map(Sense::entryId).distinct().toList(), 3, sourceKeys);
     }
 
     private List<Example> examples(UUID user, UUID favorite, ReviewLexicon.Dataset dataset, Evidence evidence,
-                                   List<UUID> entries, int limit) {
+                                   List<UUID> entries, int limit, String sourceKeys) {
+        var selected = InitialSources.keys(sourceKeys);
         String original = normalize(evidence.firstSurface());
         return favorites.examples(user, favorite).stream().filter(ReviewMaterialResolver::validRange).filter(item -> {
             String key = normalize(item.surface());
             return key != null && (key.equals(original) || key.equals(evidence.lemmaKey())
                     || entries.stream().anyMatch(entry -> lexicon.trustedForm(dataset, key, entry)));
-        }).limit(limit).toList();
+        }).sorted(Comparator.comparing(item -> !selected.isEmpty()
+                && !selected.contains(InitialSources.key(user, item.bookTitle())))).limit(limit).toList();
     }
 
     public GroupEligibility.Probe probe() {

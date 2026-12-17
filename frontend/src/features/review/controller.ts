@@ -1,7 +1,7 @@
 import { UUID } from '../../app/routes';
 import { ApiError } from '../../lib/api';
 import { invalid, object } from '../../lib/http';
-import { operation, reviewApi, type Command, type Confirmation, type Group, type Kind, type Settings } from './api';
+import { operation, reviewApi, sourceKeys, type Command, type Confirmation, type Group, type Kind, type Settings } from './api';
 
 export type Scope = Kind | 'preferences';
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -15,7 +15,7 @@ export type Resolution =
 const explicitRejections = new Set([
   'INVALID_REQUEST', 'UNSUPPORTED_MEDIA_TYPE', 'REVIEW_RESOURCE_NOT_FOUND', 'REVIEW_STATE_STALE',
   'EXERCISE_ALREADY_CONFIRMED', 'IDEMPOTENCY_KEY_REUSED', 'REVIEW_GROUP_PAUSED', 'REVIEW_SCAN_EXPIRED',
-  'REVIEW_ZONE_REQUIRED', 'REVIEW_MATERIAL_CHANGED',
+  'REVIEW_SCOPE_CONFLICT', 'REVIEW_SOURCE_UNAVAILABLE', 'REVIEW_ZONE_REQUIRED', 'REVIEW_MATERIAL_CHANGED',
 ]);
 
 export function rejected(error: unknown): boolean {
@@ -38,6 +38,11 @@ function readCommand(raw: string, scope: Scope): Command | null {
       || (value.scanToken !== undefined && (op !== 'START' || !isId(value.scanToken)))) return null;
     const body: Command['body'] = {};
     for (const [key, field] of Object.entries(value.body)) {
+      if (key === 'sourceKeys') {
+        if (op !== 'START' || scope !== 'INITIAL' || !sourceKeys(field)) return null;
+        body[key] = sourceKeys(field);
+        continue;
+      }
       if (!knownFields.has(key) || (field !== null && typeof field !== 'string' && typeof field !== 'boolean')
         || (typeof field === 'string' && field.length > 100)) return null;
       body[key] = field;
@@ -70,6 +75,19 @@ export class ReviewController {
       if (value === null) this.storage?.removeItem(key);
       else this.storage?.setItem(key, value);
     } catch { /* The mounted session still retains its pending identity. */ }
+  }
+
+  private selection?: string;
+
+  initialSources() {
+    if (this.selection !== undefined) return this.selection;
+    try { return sourceKeys(localStorage.getItem(this.key('sources')) ?? ''); }
+    catch { return ''; }
+  }
+
+  rememberSources(keys: string) {
+    this.selection = sourceKeys(keys);
+    try { localStorage.setItem(this.key('sources'), keys); } catch { /* Keep the in-memory selection. */ }
   }
 
   pending(scope: Scope) {

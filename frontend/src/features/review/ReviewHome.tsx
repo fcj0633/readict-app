@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/api';
 import { reviewApi, type Home, type Kind } from './api';
 import { homeKind, studyPath, type Resolution, type ReviewController } from './controller';
 import { useReview, useReviewBadge, useReviewWork } from './ReviewSession';
+import { missingSources, SourcePicker } from './SourcePicker';
 import { studyTitle } from './StudyHeader';
 
 const kinds: Kind[] = ['INITIAL', 'DUE'];
@@ -27,7 +28,8 @@ export function routeStart(outcome: Resolution, kind: Kind, navigate: NavigateFu
 
 export function startReview(controller: ReviewController, home: Home, kind: Kind, signal: AbortSignal) {
   return controller.execute(kind, { operation: 'START', target: null, groupId: null,
-    body: { kind, expectedUserVersion: home.userVersion } }, signal);
+    body: { kind, expectedUserVersion: home.userVersion,
+      ...(kind === 'INITIAL' && home.sourceKeys ? { sourceKeys: home.sourceKeys } : {}) } }, signal);
 }
 
 export function startMessage(outcome: Resolution | null) {
@@ -50,12 +52,17 @@ export function ReviewHome() {
   const [editing, setEditing] = useState(false);
   const [zoneId, setZoneId] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
 
-  async function readHome(signal: AbortSignal) {
-    const latest = await reviewApi.home(signal).catch(failure => {
+  async function readHome(signal: AbortSignal, keys = controller.initialSources()) {
+    let latest = await reviewApi.home(signal, keys).catch(failure => {
       if (!signal.aborted) setCount(null);
       throw failure;
     });
     signal.throwIfAborted();
+    const fixed = latest.initial.activeGroup?.sourceKeys;
+    if (fixed !== undefined && fixed !== latest.sourceKeys) {
+      latest = await reviewApi.home(signal, fixed);
+      signal.throwIfAborted();
+    }
     setHome(latest);
     setCount(latest.due.pending);
     setGroupProgress({});
@@ -86,6 +93,15 @@ export function ReviewHome() {
     };
   }, [run, setCount]);
 
+  function chooseSources(keys: string) {
+    void run(async signal => {
+      setOutcome(null);
+      const latest = await readHome(signal, keys);
+      signal.throwIfAborted();
+      if (!latest.initial.activeGroup && latest.sourceKeys === keys) controller.rememberSources(keys);
+    });
+  }
+
   function open(kind: Kind) {
     void run(async signal => {
       setOutcome(null);
@@ -97,7 +113,10 @@ export function ReviewHome() {
         await readHome(signal);
         return;
       }
-      const latest = await readHome(signal);
+      const latest = await readHome(signal, kind === 'INITIAL' && home ? home.sourceKeys : controller.initialSources());
+      if (kind === 'INITIAL' && (latest.sourceKeys !== home?.sourceKeys
+          || latest.initial.activeGroup?.groupId !== home?.initial.activeGroup?.groupId
+          || (!latest.initial.activeGroup && missingSources(latest)))) return;
       const active = homeKind(latest, kind).activeGroup;
       if (active) {
         void navigate(studyPath(kind), { state: { groupId: active.groupId, resume: true } });
@@ -145,13 +164,21 @@ export function ReviewHome() {
       const progress = groupProgress[kind];
       const dueUnknown = !initial && (home?.anomalies.unknownDue ?? 0) > 0;
       const empty = remaining === 0 && !info?.activeGroup && !dueUnknown && !pending;
+      const lost = initial && home && !info?.activeGroup && !pending && missingSources(home);
       const waiting = pending?.operation !== undefined && pending.operation !== 'START';
       return <section className="entry" key={kind}>
-        <h2>{studyTitle[kind]}</h2>
+        <div className="entry-heading">
+          <h2>{studyTitle[kind]}</h2>
+          {initial && home && (home.sources.length > 0 || home.sourceKeys)
+            ? <SourcePicker home={home} disabled={busy || !!info?.activeGroup || !!pending} onApply={chooseSources} />
+            : !initial && <span>全部书籍 · 已到期</span>}
+        </div>
         <p className="entry-count"><strong>{remaining ?? '—'}</strong><span>词待{word}</span></p>
         <div className="entry-notes">
           {!info && <p>{busy ? '正在读取学习状态…' : '学习状态暂时无法读取'}</p>}
           {pending && <p className="warn-text">{pending.scanToken ? '还有收藏待核验。' : '有一次操作尚未确认。'}</p>}
+          {initial && info?.activeGroup && <p>完成当前组后可切换书籍</p>}
+          {lost && <p className="warn-text">部分来源已移除，请重新选择书籍。</p>}
           {progress && <p>当前组完成 {progress.completed} / {progress.size} 词</p>}
           {!progress && info?.activeGroup && <p>{info.activeGroup.status === 'PAUSED' ? '当前组已暂停' : '有一组正在学习'}</p>}
           {!!info?.blocked && <p className="warn-text">其中 {info.blocked} 词暂不可练</p>}
@@ -159,7 +186,7 @@ export function ReviewHome() {
           {!!home?.anomalies.identity && <p className="warn-text">有收藏的学习身份待核对。</p>}
           {empty && <p>{initial ? '暂无待学习单词' : '暂无到期复习'}</p>}
         </div>
-        <button type="button" className="button primary" disabled={busy || empty}
+        <button type="button" className="button primary" disabled={busy || empty || !!lost}
           onClick={() => {
             if (waiting) void navigate(studyPath(kind), { state: { groupId: pending.groupId, resume: true } });
             else if (!info || dueUnknown && remaining === 0 && !info.activeGroup && !pending) {

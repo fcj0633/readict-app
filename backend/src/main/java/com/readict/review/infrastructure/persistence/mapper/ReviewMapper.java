@@ -60,7 +60,11 @@ public interface ReviewMapper {
     ReviewRows.Task findTask(@Param("userId") UUID userId, @Param("taskId") UUID taskId);
     List<ReviewRows.Member> findMembers(@Param("userId") UUID userId, @Param("groupId") UUID groupId);
     List<ReviewRows.Group> findAffectedGroups(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);
-    List<Candidate> scanCandidates(@Param("userId") UUID userId, @Param("initial") boolean initial,
+    boolean supportsInitialSources();
+    List<ReviewRows.Source> sources(@Param("userId") UUID userId);
+    String groupSources(@Param("userId") UUID userId, @Param("groupId") UUID groupId);
+    int saveGroupSources(@Param("userId") UUID userId, @Param("groupId") UUID groupId, @Param("keys") String keys);
+    List<Candidate> scanCandidates(@Param("keys") List<String> keys, @Param("userId") UUID userId, @Param("initial") boolean initial,
             @Param("cutoff") Instant cutoff, @Param("after") Candidate after, @Param("limit") int limit);
     boolean hasUnsortableDue(@Param("userId") UUID userId);
     Candidate findFavoriteCandidate(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId);

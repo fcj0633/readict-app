@@ -2,6 +2,9 @@ package com.readict.review.application;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -73,16 +76,18 @@ public class ReviewViews {
 
     public record Preferences(boolean autoAudio, String zoneId) {}
     public record Settings(String userVersion, String serverNow, String learningDate, boolean autoAudio, String zoneId) {}
-    public record ActiveGroup(UUID groupId, String status, String groupRevision) {}
+    public record ActiveGroup(UUID groupId, String status, String groupRevision, String sourceKeys) {}
+    public record SourceCount(String key, String title, Long pending) {}
     public record HomeKind(Long pending, Long blocked, Long unchecked, Long completedToday, ActiveGroup activeGroup) {}
     public record Anomalies(long unknownDue, long identity) {}
     public record Home(String userVersion, String serverNow, String learningDate, String zoneId, String countsStatus,
-                       HomeKind initial, HomeKind due, Anomalies anomalies, Preferences preferences) {}
+                       HomeKind initial, HomeKind due, Anomalies anomalies, Preferences preferences,
+                       String sourceKeys, List<SourceCount> sources, Long allInitialPending) {}
     public record Progress(int N, int R, int C, Integer B, String P, String E, int unknown) {}
     public record Slot(String state, String slotRevision, UUID taskId, UUID exerciseId) {}
     public record Group(String userVersion, String serverNow, String learningDate, UUID groupId, String kind,
                         String status, String groupRevision, Progress progress, Slot slot, Object exercise,
-                        Settlement settlement, String nextAction) {}
+                        Settlement settlement, String nextAction, String sourceKeys) {}
     public record Settlement(String outcome, String endedAt, Progress progress, List<SettlementMember> members) {}
     public record SettlementMember(UUID taskId, int position, String result, String headword, Sense sense) {}
     public record Sense(String pos, String text) {}
@@ -123,14 +128,28 @@ public class ReviewViews {
     }
 
     public Home home(ReadictPrincipal principal) {
-        requireIndependentRead();
-        return snapshot.execute(status -> readHome(principal.userId()));
+        return home(principal, "");
     }
 
-    private Home readHome(UUID user) {
+    public Home home(ReadictPrincipal principal, String sourceKeys) {
+        requireIndependentRead();
+        String canonical = InitialSources.canonical(sourceKeys);
+        return snapshot.execute(status -> readHome(principal.userId(), canonical));
+    }
+
+    private Home readHome(UUID user, String sourceKeys) {
         Instant now = coordinator.now();
         var settings = settings(user, now);
         long activeVersion = dictionary.activeVersion();
+        var selected = new HashSet<>(InitialSources.keys(sourceKeys));
+        var titles = new LinkedHashMap<String, String>();
+        var counts = new HashMap<String, Long>();
+        var byFavorite = new HashMap<UUID, List<String>>();
+        for (var source : reviews.sources(user)) {
+            titles.put(source.sourceKey(), source.title());
+            byFavorite.computeIfAbsent(source.favoriteId(), ignored -> new ArrayList<>()).add(source.sourceKey());
+        }
+        long allInitial = 0;
         var initial = new Count();
         var due = new Count();
         long unknownDue = 0;
@@ -182,24 +201,36 @@ public class ReviewViews {
                     if (current == Eligibility.READY && assessment.qualification().eligibility() == Eligibility.UNCHECKED) {
                         current = Eligibility.UNCHECKED;
                     }
-                    (isInitial ? initial : due).add(current);
+                    if (isInitial) {
+                        allInitial++;
+                        var keys = byFavorite.getOrDefault(favorite.favoriteId(), List.of());
+                        for (String key : keys) counts.merge(key, 1L, Long::sum);
+                        if (selected.isEmpty() || keys.stream().anyMatch(selected::contains)) initial.add(current);
+                    } else {
+                        due.add(current);
+                    }
                 }
             }
             if (page.size() < PAGE_SIZE) break;
             after = page.getLast().favoriteId();
         }
-        var newWords = homeKind(user, settings, Kind.INITIAL, initial, identity != 0);
+        boolean unknown = identity != 0;
+        var sources = titles.entrySet().stream().map(entry -> new SourceCount(entry.getKey(), entry.getValue(),
+                unknown ? null : counts.getOrDefault(entry.getKey(), 0L))).toList();
+        var newWords = homeKind(user, settings, Kind.INITIAL, initial, unknown);
         var oldWords = homeKind(user, settings, Kind.DUE, due, identity != 0);
         var status = identity != 0 || unknownDue != 0 || settings.learningDate() == null ? "PARTIAL_UNKNOWN" : "CONFIRMED";
         return new Home(settings.userVersion(), settings.serverNow(), settings.learningDate(), settings.zoneId(), status,
-                newWords, oldWords, new Anomalies(unknownDue, identity), new Preferences(settings.autoAudio(), settings.zoneId()));
+                newWords, oldWords, new Anomalies(unknownDue, identity), new Preferences(settings.autoAudio(), settings.zoneId()),
+                sourceKeys, sources, unknown ? null : allInitial);
     }
 
     private HomeKind homeKind(UUID user, Settings settings, Kind kind, Count count, boolean identityUnknown) {
         Long today = settings.learningDate() == null ? null
                 : reviews.completionsOn(user, java.time.LocalDate.parse(settings.learningDate()), kind);
         var group = reviews.findActiveGroup(user, kind);
-        var active = group == null ? null : new ActiveGroup(group.id(), group.status(), decimal(group.revision()));
+        var active = group == null ? null : new ActiveGroup(group.id(), group.status(), decimal(group.revision()),
+                kind == Kind.INITIAL ? reviews.groupSources(user, group.id()) : "");
         return new HomeKind(identityUnknown ? null : count.pending, identityUnknown ? null : count.blocked,
                 identityUnknown ? null : count.unchecked, today, active);
     }
@@ -224,10 +255,11 @@ public class ReviewViews {
         var settings = settings(user, coordinator.now());
         var view = groupCommands.snapshotInTransaction(user, id);
         var group = view.group();
+        String sourceKeys = "INITIAL".equals(group.kind()) ? reviews.groupSources(user, id) : "";
         if ("TERMINAL".equals(group.status())) {
             var finished = settlement(group, view.activeVersion());
             return new Group(settings.userVersion(), settings.serverNow(), settings.learningDate(), id, group.kind(),
-                    group.status(), decimal(group.revision()), finished.progress(), null, null, finished, "SETTLEMENT");
+                    group.status(), decimal(group.revision()), finished.progress(), null, null, finished, "SETTLEMENT", sourceKeys);
         }
         var counts = view.progress();
         var progress = new Progress(counts.n(), counts.r(), counts.c(), view.unknown() == 0 ? counts.b() : null,
@@ -244,7 +276,7 @@ public class ReviewViews {
                 var state = groups.load(group, active.activeVersion());
                 var row = reviews.findExercise(user, slot.exerciseId());
                 var frozen = exercises.authorizedFrozen(state, active, row);
-                exercise = "REVEALED".equals(row.status()) ? revealed(row, frozen) : exercises.prompt(row, frozen);
+                exercise = "REVEALED".equals(row.status()) ? revealed(row, frozen, sourceKeys) : exercises.prompt(row, frozen);
                 if (!"PAUSED".equals(group.status())) next = "REVEALED".equals(row.status()) ? "SUBMIT" : "REVEAL";
             } catch (ReviewLexicon.Unavailable unavailable) {
                 next = "NEED_RECONCILE";
@@ -254,16 +286,16 @@ public class ReviewViews {
             }
         }
         return new Group(settings.userVersion(), settings.serverNow(), settings.learningDate(), id, group.kind(),
-                group.status(), decimal(group.revision()), progress, slotView, exercise, null, next);
+                group.status(), decimal(group.revision()), progress, slotView, exercise, null, next, sourceKeys);
     }
 
-    private Revealed revealed(ReviewRows.Exercise row, ReviewQuestionFactory.Frozen frozen) {
+    private Revealed revealed(ReviewRows.Exercise row, ReviewQuestionFactory.Frozen frozen, String sourceKeys) {
         var ready = answers.feedbackMaterial(row, frozen);
         boolean choice = "CHOICE".equals(row.questionType());
         var feedback = new Feedback(choice ? "CHOICE" : "RECALL", option(frozen, row.selectedOptionId()),
                 option(frozen, row.correctOptionId()));
         var senses = ready.usable().stream().map(s -> new Sense(s.pos(), s.zh())).toList();
-        var examples = materials.feedbackExamples(row.userId(), row.favoriteId(), ready).stream()
+        var examples = materials.feedbackExamples(row.userId(), row.favoriteId(), ready, sourceKeys).stream()
                 .map(ex -> new Example(ex.id(), ex.sentence(), ex.surface(), ex.start(), ex.end(), ex.bookTitle(), ex.translation()))
                 .toList();
         return new Revealed("REVEALED", row.id(), row.taskId(), row.groupId(), row.favoriteId(), row.phase(),

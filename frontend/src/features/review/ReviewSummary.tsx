@@ -8,6 +8,7 @@ import { reviewApi, type Group, type Home } from './api';
 import { homeKind, studyPath, type Resolution } from './controller';
 import { issueText, Notice, routeStart, startMessage, startReview } from './ReviewHome';
 import { useReview, useReviewWork } from './ReviewSession';
+import { missingSources, sourceLabel } from './SourcePicker';
 import { StudyHeader, studyTitle } from './StudyHeader';
 
 const titles = {
@@ -38,7 +39,7 @@ function Summary({ id }: { id: string }) {
     const group = await reviewApi.group(id, signal);
     signal.throwIfAborted();
     setGroup(group);
-    const latest = await reviewApi.home(signal);
+    const latest = await reviewApi.home(signal, group.sourceKeys);
     signal.throwIfAborted();
     setHome(latest);
   }
@@ -53,11 +54,13 @@ function Summary({ id }: { id: string }) {
         if (!routeStart(recovered, kind, navigate)) setOutcome(recovered);
         return;
       }
-      const latest = await reviewApi.home(signal);
+      const latest = await reviewApi.home(signal, group?.sourceKeys);
       signal.throwIfAborted();
       setHome(latest);
       if (!latest.zoneId) { end(); return; }
       const active = homeKind(latest, kind).activeGroup;
+      if (kind === 'INITIAL' && (latest.sourceKeys !== group?.sourceKeys || missingSources(latest)
+          || (active && active.sourceKeys !== latest.sourceKeys))) { end(); return; }
       if (active) {
         void navigate(studyPath(kind), { state: { groupId: active.groupId, resume: true } });
         return;
@@ -69,7 +72,9 @@ function Summary({ id }: { id: string }) {
 
   const note = startMessage(outcome);
   const pendingStart = kind ? controller.pending(kind) : null;
-  const canContinue = !!(pendingStart || (result && result.outcome !== 'INVALID'
+  const scopeChanged = kind === 'INITIAL' && home && (missingSources(home) || home.sourceKeys !== group?.sourceKeys
+    || !!info?.activeGroup && info.activeGroup.sourceKeys !== home.sourceKeys);
+  const canContinue = !!(pendingStart || (!scopeChanged && result && result.outcome !== 'INVALID'
     && (result.outcome === 'SYSTEM_BLOCKED' || (info?.pending ?? 0) > 0 || info?.activeGroup)));
   return <div className="review-ui"><div className="summary-shell">
     <StudyHeader onExit={end} />
@@ -77,6 +82,10 @@ function Summary({ id }: { id: string }) {
       {result && kind ? <>
         <h1>{result.outcome === 'COMPLETE' ? <><Check size={24} className="done-icon" aria-hidden />本组{studyTitle[kind]}完成</>
           : titles[result.outcome]}</h1>
+        {kind === 'INITIAL' && home && group && <p className="summary-source">
+          {sourceLabel(group.sourceKeys, home.sources)}
+          {scopeChanged && ' · 来源或当前组已变化，请返回首页核对'}
+        </p>}
         {result.outcome === 'INVALID' ? <p className="summary-note">原 {result.progress.R} 词均已取消收藏。</p>
           : <>
             <dl className="summary-stats">

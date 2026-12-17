@@ -4,8 +4,9 @@ import type { Kind } from './api';
 
 export const studyTitle = { INITIAL: '新词学习', DUE: '旧词复习' };
 
-export function StudyHeader({ kind, onExit, exitDisabled, audio, audioDisabled, onAudio, progress }: {
+export function StudyHeader({ kind, source, onExit, exitDisabled, audio, audioDisabled, onAudio, progress }: {
   kind?: Kind;
+  source?: string;
   onExit: () => void;
   exitDisabled?: boolean;
   audio?: boolean;
@@ -41,7 +42,7 @@ export function StudyHeader({ kind, onExit, exitDisabled, audio, audioDisabled, 
   return <header className="study-header">
     <div className="study-top">
       <button className="text-button exit-button" disabled={exitDisabled} onClick={onExit}><ArrowLeft size={18} aria-hidden />{kind ? '退出学习' : '学习首页'}</button>
-      <span className="study-title">{kind ? studyTitle[kind] : '学习结算'}</span>
+      <span className="study-title" title={source}>{kind ? studyTitle[kind] : '学习结算'}{source && ' · ' + source}</span>
       {onAudio && <div className="settings">
         <button ref={trigger} className="icon-button" aria-label="发音设置" aria-expanded={settings} aria-controls={settings ? settingsId : undefined} onClick={() => setSettings(!settings)}>
           <SlidersHorizontal size={20} aria-hidden />

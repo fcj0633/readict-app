@@ -477,7 +477,17 @@ class ReviewExerciseIT {
         assertThat(json(noZone).path("code").asText()).isEqualTo("REVIEW_ZONE_REQUIRED");
         browser.write("PUT", "/preferences", UUID.randomUUID(),
                 Map.of("expectedUserVersion", "0", "autoAudio", true, "zoneId", "Asia/Shanghai"));
-        var group = start(browser, "INITIAL");
+        String sourceKey = InitialSources.key(user.userId(), "Fixture");
+        jdbc.update("""
+                INSERT INTO favorite_word_context(id,favorite_word_id,context_kind,sentence_snapshot,surface_snapshot,
+                  word_start,word_end,book_title_snapshot,created_at) VALUES (?,?,'sentence','So fragile.','fragile',3,10,'Earlier',?)
+                """, bytes(UUID.randomUUID()), bytes(favorite), Timestamp.from(AT.minusSeconds(1)));
+        var scoped = browser.get("/home?sourceKeys=" + sourceKey);
+        assertThat(scoped.path("initial").path("pending").asLong()).isEqualTo(1);
+        var started = browser.write("POST", "/groups/start", UUID.randomUUID(), Map.of("kind", "INITIAL",
+                "expectedUserVersion", scoped.path("userVersion").asText(), "sourceKeys", sourceKey));
+        var group = UUID.fromString(started.path("confirmation").path("groupId").asText());
+        assertThat(browser.get("/groups/" + group).path("sourceKeys").asText()).isEqualTo(sourceKey);
         assertThat(stranger.call("GET", "/review/groups/" + group, null, null, true).statusCode()).isEqualTo(404);
         for (String phase : List.of("N1", "N2", "N3")) {
             var prompt = next(browser, group);
@@ -522,6 +532,7 @@ class ReviewExerciseIT {
             assertThat(browser.get("/home").path("due").path("pending").asLong()).isZero();
             clock.at = previous.actualDueAt();
             assertThat(browser.get("/home").path("due").path("pending").asLong()).isEqualTo(1);
+            assertThat(browser.get("/home?sourceKeys=" + "a".repeat(64)).path("due").path("pending").asLong()).isEqualTo(1);
             var due = start(browser, "DUE");
             var prompt = next(browser, due);
             var feedback = reveal(browser, due, prompt, true);

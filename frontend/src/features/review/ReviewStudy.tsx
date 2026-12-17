@@ -9,6 +9,7 @@ import { homeKind, type Resolution } from './controller';
 import { Feedback, Prompt, WordHead } from './Exercise';
 import { issueText, Notice } from './ReviewHome';
 import { useReview, useReviewWork } from './ReviewSession';
+import { sourceLabel } from './SourcePicker';
 import { StudyHeader } from './StudyHeader';
 
 type Action = 'SELECT_OPTION' | 'SHOW_ANSWER' | 'KNOW' | 'DONT_KNOW';
@@ -21,6 +22,7 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
   const entry = useRef(object(location.state) ? location.state : {});
   const { run, busy, error } = useReviewWork();
   const [group, setGroup] = useState<Group | null>(null);
+  const [sources, setSources] = useState<import('./api').Home['sources']>([]);
   const [loaded, setLoaded] = useState(false);
   const [hideExercise, setHideExercise] = useState(false);
   const [autoAudio, setAutoAudio] = useState<boolean>();
@@ -92,6 +94,7 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
 
     const home = await reviewApi.home(signal);
     signal.throwIfAborted();
+    setSources(home.sources);
     setAutoAudio(home.preferences.autoAudio);
     const wanted = entry.current.groupId;
     const id = (typeof wanted === 'string' && UUID.test(wanted) ? wanted : null)
@@ -191,7 +194,7 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
   const progress = group ? { completed: group.progress.C, size: group.progress.N - group.progress.R, blocked: group.progress.B } : undefined;
 
   return <div className="review-ui"><main className="study" aria-label={kind === 'INITIAL' ? '新词学习' : '旧词复习'}>
-    <StudyHeader kind={kind} progress={progress} onExit={pause} exitDisabled={busy} audio={autoAudio}
+    <StudyHeader kind={kind} source={group?.sourceKeys ? sourceLabel(group.sourceKeys, sources) : undefined} progress={progress} onExit={pause} exitDisabled={busy} audio={autoAudio}
       audioDisabled={busy} onAudio={autoAudio === undefined ? undefined : changeAudio} />
     {exercise && <WordHead key={exercise.exerciseId} question={exercise} auto={autoAudio === true} />}
     <div className="study-body" ref={bodyRef}>

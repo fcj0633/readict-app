@@ -50,6 +50,7 @@ class ReviewGroupIT {
     private final List<UUID> users = new ArrayList<>();
 
     @Autowired GroupStartService starts;
+    @Autowired ReviewViews views;
     @Autowired GroupCommandService actions;
     @Autowired GroupTransactions groupTx;
     @Autowired ReviewRepository reviews;
@@ -76,6 +77,59 @@ class ReviewGroupIT {
                 jdbc.update("DELETE FROM app_user WHERE id=? AND email_key=?", bytes(user), email(user));
             }
         });
+    }
+
+    @Test void bookSelectionFiltersOnlyInitialBeforePaginationAndSurvivesPauseAndReplay() {
+        var user = user();
+        var id = user.userId();
+        String a = InitialSources.key(id, "书一"), b = InitialSources.key(id, "Book B");
+        for (int i = 0; i < 51; i++) favorite(user, UUID.randomUUID(), AT, false);
+        var shared = UUID.randomUUID();
+        var single = UUID.randomUUID();
+        var outside = UUID.randomUUID();
+        favorite(user, shared, AT.plusSeconds(1), false);
+        favorite(user, single, AT.plusSeconds(2), false);
+        favorite(user, outside, AT.plusSeconds(3), false);
+        source(shared, "书一");
+        source(shared, "Book B");
+        source(single, "Book B");
+        source(outside, "Book C");
+        var home = views.home(user, a);
+        assertThat(home.initial().pending()).isEqualTo(1);
+        assertThat(home.allInitialPending()).isEqualTo(54);
+        assertThat(home.sources()).extracting(ReviewViews.SourceCount::pending).containsExactlyInAnyOrder(1L, 2L, 1L);
+        assertThat(views.home(user, b + "," + a).initial().pending()).isEqualTo(2);
+        assertThat(views.home(user(), a).sources()).isEmpty();
+        var request = UUID.randomUUID();
+        var start = new ReviewCommand(request, Operation.START, null, Map.of("kind", Kind.INITIAL,
+                "expectedUserVersion", 0L, "sourceKeys", b + "," + a));
+        var group = confirmed(starts.start(user, start, null, this::ready)).original().facts().groupId();
+        assertThat(reviews.findMembers(id, group)).extracting(ReviewRows.Member::favoriteId).containsExactly(shared, single);
+        actions.changePause(user, command(Operation.PAUSE, group, 1));
+        assertThat(views.home(user).initial().activeGroup().sourceKeys()).isEqualTo(start.sourceKeys());
+        var same = new ReviewCommand(request, Operation.START, null, Map.of("kind", Kind.INITIAL,
+                "expectedUserVersion", 0L, "sourceKeys", a + "," + b));
+        assertThat(confirmed(starts.start(user, same, null, this::ready)).original().facts().groupId()).isEqualTo(group);
+        var changed = Map.of("kind", Kind.INITIAL, "expectedUserVersion", 2L, "sourceKeys", a);
+        assertThatThrownBy(() -> starts.start(user, new ReviewCommand(request, Operation.START, null, changed),
+                null, this::ready)).isInstanceOfSatisfying(ApiProblem.class, e -> assertThat(e.code()).isEqualTo("IDEMPOTENCY_KEY_REUSED"));
+        assertThatThrownBy(() -> starts.start(user, new ReviewCommand(UUID.randomUUID(), Operation.START, null, changed),
+                null, this::ready)).isInstanceOfSatisfying(ApiProblem.class, e -> assertThat(e.code()).isEqualTo("REVIEW_SCOPE_CONFLICT"));
+        var due = UUID.randomUUID();
+        favorite(user, due, AT, true);
+        source(due, "Book C");
+        plan(user, due, AT.plusSeconds(4), 1);
+        assertThatThrownBy(() -> new ReviewCommand(UUID.randomUUID(), Operation.START, null,
+                Map.of("kind", Kind.DUE, "expectedUserVersion", 2L, "sourceKeys", a))).isInstanceOf(IllegalArgumentException.class);
+        var oldGroup = confirmed(starts.start(user, start(Kind.DUE, 2), null, this::ready)).original().facts().groupId();
+        assertThat(reviews.findMembers(id, oldGroup)).extracting(ReviewRows.Member::favoriteId).containsExactly(due);
+    }
+
+    private void source(UUID favorite, String title) {
+        jdbc.update("""
+                INSERT INTO favorite_word_context(id,favorite_word_id,context_kind,sentence_snapshot,surface_snapshot,
+                  word_start,word_end,book_title_snapshot,created_at) VALUES (?,?,'sentence','Test.','Test',0,4,?,?)
+                """, bytes(UUID.randomUUID()), bytes(favorite), title, Timestamp.from(AT));
     }
 
     @Test void concurrentSameKindStartsReuseOneGroupAndOtherKindKeepsOriginalDueAndFirstRating() throws Exception {

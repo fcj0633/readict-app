@@ -479,6 +479,31 @@
     )
   </select>
 
+  <select id="supportsInitialSources" resultType="boolean">
+    SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE()
+      AND table_name = 'review_group' AND column_name = 'initial_source_keys')
+  </select>
+  <sql id="sourceDigest">SHA2(CONCAT(LOWER(HEX(f.user_id)), c.book_title_snapshot), 256)</sql>
+  <resultMap id="sourceResult" type="com.readict.review.infrastructure.persistence.ReviewRows$Source">
+    <constructor>
+      <arg column="favorite_id" javaType="java.util.UUID" typeHandler="com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler"/>
+      <arg column="source_key" javaType="java.lang.String"/>
+      <arg column="title" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+  <select id="sources" resultMap="sourceResult">
+    SELECT DISTINCT f.id AS favorite_id, <include refid="sourceDigest"/> AS source_key, c.book_title_snapshot AS title
+    FROM user_favorite_word f JOIN favorite_word_context c ON c.favorite_word_id=f.id
+    WHERE f.user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND TRIM(c.book_title_snapshot) != ''
+    ORDER BY title, source_key
+  </select>
+  <select id="groupSources" resultType="string">
+    SELECT initial_source_keys FROM review_group WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id=#{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+  </select>
+  <update id="saveGroupSources">
+    UPDATE review_group SET initial_source_keys=#{keys}
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND id=#{groupId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND kind='INITIAL' AND initial_source_keys IS NULL
+  </update>
   <select id="scanCandidates" resultMap="candidateResult">
     SELECT candidate.favorite_id, candidate.created_at, candidate.sort_at FROM (
       <choose>
@@ -488,6 +513,11 @@
           LEFT JOIN review_profile p ON p.user_id = f.user_id AND p.favorite_id = f.id
           LEFT JOIN review_task t ON t.user_id = f.user_id AND t.open_favorite_id = f.id
           WHERE f.user_id = #{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND f.created_at &lt;= #{cutoff,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+            <if test="!keys.isEmpty()">
+              AND EXISTS (SELECT 1 FROM favorite_word_context c WHERE c.favorite_word_id=f.id
+                AND <include refid="sourceDigest"/> IN
+                <foreach collection="keys" item="key" open="(" close=")" separator=",">#{key}</foreach>)
+            </if>
             AND (p.lifecycle = 'NEW' OR p.favorite_id IS NULL OR p.revoked_at IS NOT NULL
                  OR p.favorite_created_at != f.created_at OR t.kind = 'INITIAL')
         </when>
