@@ -67,9 +67,9 @@ Set-Location backend
 mvn spring-boot:run '-Dspring-boot.run.profiles=dev'
 ```
 
-本机开发库已在获得单独授权后启用复习 V14。后续启动时，在加载本机环境后确认 `READICT_DEV_FLYWAY_TARGET=14`。其他本机开发库沿用仓库的 V12 默认值，首次启用按备份、隔离恢复和迁移流程执行。登录后打开 [单词复习](http://127.0.0.1:5173/review)。[本机启用记录](https://github.com/fcj0633/readict-design/blob/main/validation/implementation/vocabulary-review/rv-dev-08/2026-12-13-dev/README.md)
+本机开发库经单独授权从 [V14](https://github.com/fcj0633/readict-design/blob/main/validation/implementation/vocabulary-review/rv-dev-08/2026-12-13-dev/README.md) 升级至 [V15](https://github.com/fcj0633/readict-design/blob/main/validation/implementation/vocabulary-review/rv-scope-01/2026-12-17-dev/README.md)。本机环境脚本加载 `READICT_DEV_FLYWAY_TARGET=15`。日常可双击本机已有的「启动 Readict」快捷方式，直接运行已打包的 JAR 和前端，登录后打开 [单词复习](http://127.0.0.1:5173/review)。快捷方式和局域网配置仅在该机器上维护，更新代码后需重新打包后端和局域网静态前端。
 
-按书籍学习新词需要 [CR-0010](../readict-design/docs/requirements/changes/CR-0010-按来源书籍学习新词.md) 对应的 V15。V14 继续使用全库学习。开发库升级须单独授权并备份，按[实施说明](../readict-design/docs/technical/implementation/vocabulary-review/RV-SCOPE-01.md)核对目标和恢复条件后再调整启动版本。旧词复习始终覆盖全部到期单词。
+V15 支持[按来源书籍学习新词](../readict-design/docs/requirements/changes/CR-0010-按来源书籍学习新词.md)。升级前已有的新词组继续使用全部书籍，结束后可重新选择。旧词复习始终覆盖全部到期单词。仓库的开发目标默认值仍为 V12，其他开发库升级前须单独授权、备份并按[实施说明](../readict-design/docs/technical/implementation/vocabulary-review/RV-SCOPE-01.md)核对目标和恢复条件。
 
 终端 B，从仓库根目录启动前端：
 
