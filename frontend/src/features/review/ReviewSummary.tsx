@@ -80,13 +80,14 @@ function Summary({ id }: { id: string }) {
     <StudyHeader onExit={end} />
     <main className="summary">
       {result && kind ? <>
-        <h1>{result.outcome === 'COMPLETE' ? <><Check size={24} className="done-icon" aria-hidden />本组{studyTitle[kind]}完成</>
+        <h1>{result.switchedSources ? '已切换学习书籍' : result.outcome === 'COMPLETE' ? <><Check size={24} className="done-icon" aria-hidden />本组{studyTitle[kind]}完成</>
           : titles[result.outcome]}</h1>
         {kind === 'INITIAL' && home && group && <p className="summary-source">
           {sourceLabel(group.sourceKeys, home.sources)}
           {scopeChanged && ' · 来源或当前组已变化，请返回首页核对'}
         </p>}
-        {result.outcome === 'INVALID' ? <p className="summary-note">原 {result.progress.R} 词均已取消收藏。</p>
+        {result.switchedSources ? <p className="summary-note">已完成 {result.progress.C} 词，已提交的练习进度已保留。</p>
+          : result.outcome === 'INVALID' ? <p className="summary-note">原 {result.progress.R} 词均已取消收藏。</p>
           : <>
             <dl className="summary-stats">
               <div><dt>完成单词</dt><dd>{result.progress.C}<small> / {result.progress.N - result.progress.R}</small></dd></div>
@@ -99,7 +100,9 @@ function Summary({ id }: { id: string }) {
         <ul className="members" aria-label="本组单词">{result.members.map(member => <li key={member.taskId}>
           <span className="member-word" lang={member.headword ? 'en' : undefined}>{member.headword ?? '词条已不可查看'}</span>
           <span className="member-meaning">{member.sense && <><small lang="en">{displayPos(member.sense.pos, null)}</small>{member.sense.text}</>}</span>
-          <span className={'member-status ' + member.result.toLowerCase()}>{memberStatus[member.result]}</span>
+          <span className={'member-status ' + member.result.toLowerCase()}>
+            {result.switchedSources && member.result === 'REMOVED' && member.headword ? '待继续' : memberStatus[member.result]}
+          </span>
         </li>)}</ul>
         {Boolean(error) && <Notice>{issueText(error)}</Notice>}
         {controller.pending(kind) && <Notice>开始下一组的结果尚待核对。</Notice>}

@@ -88,7 +88,8 @@ public class ReviewViews {
     public record Group(String userVersion, String serverNow, String learningDate, UUID groupId, String kind,
                         String status, String groupRevision, Progress progress, Slot slot, Object exercise,
                         Settlement settlement, String nextAction, String sourceKeys) {}
-    public record Settlement(String outcome, String endedAt, Progress progress, List<SettlementMember> members) {}
+    public record Settlement(String outcome, String endedAt, Progress progress, List<SettlementMember> members,
+                             boolean switchedSources) {}
     public record SettlementMember(UUID taskId, int position, String result, String headword, Sense sense) {}
     public record Sense(String pos, String text) {}
     public record Feedback(String kind, String selectedText, String correctText) {}
@@ -332,7 +333,8 @@ public class ReviewViews {
             items.add(new SettlementMember(task, member.initialPosition(), item.path("result").asText(),
                     evidence == null ? null : evidence.lemma(), sense));
         }
-        return new Settlement(group.outcome(), timestamp(group.endedAt()), progress, List.copyOf(items));
+        return new Settlement(group.outcome(), timestamp(group.endedAt()), progress, List.copyOf(items),
+                json.path("switchedSources").asBoolean(false));
     }
 
     private static final java.time.format.DateTimeFormatter UTC_MILLIS =

@@ -132,6 +132,52 @@ class ReviewGroupIT {
                 """, bytes(UUID.randomUUID()), bytes(favorite), title, Timestamp.from(AT));
     }
 
+    @Test void switchingBooksKeepsOpenTasksAndOnlyReleasesOldGroupWhenNewGroupCanStart() {
+        var user = user();
+        var id = user.userId();
+        var shared = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        favorite(user, shared, AT, false);
+        favorite(user, other, AT.plusMillis(1), false);
+        source(shared, "Book A");
+        source(shared, "Book B");
+        source(other, "Book B");
+        var a = InitialSources.key(id, "Book A");
+        var b = InitialSources.key(id, "Book B");
+        var first = new ReviewCommand(UUID.randomUUID(), Operation.START, null, Map.of("kind", Kind.INITIAL,
+                "expectedUserVersion", 0L, "sourceKeys", a));
+        var old = confirmed(starts.start(user, first, null, this::ready)).original().facts().groupId();
+        actions.select(user, command(Operation.SELECT, old, 1));
+        var current = actions.snapshot(user, old);
+        var exercise = publishRevealed(user, current);
+        var task = reviews.findTask(id, current.slot().taskId());
+        long version = reviews.findUserState(id).version();
+        var body = Map.of("kind", Kind.INITIAL, "expectedUserVersion", version,
+                "replaceGroupId", old, "sourceKeys", b);
+        var blocked = new ReviewCommand(UUID.randomUUID(), Operation.START, null, body);
+        assertThat(confirmed(starts.start(user, blocked, null, input -> proof(input, BLOCKED)))
+                .original().facts().outcome()).isEqualTo(Outcome.BLOCKED_ONLY);
+        assertThat(reviews.findActiveGroup(id, Kind.INITIAL).id()).isEqualTo(old);
+        assertThat(reviews.findExercise(id, exercise).status()).isEqualTo("REVEALED");
+
+        var change = new ReviewCommand(UUID.randomUUID(), Operation.START, null, body);
+        var next = confirmed(starts.start(user, change, null, this::ready)).original().facts().groupId();
+        assertThat(next).isNotEqualTo(old);
+        assertThat(reviews.findActiveGroup(id, Kind.INITIAL).id()).isEqualTo(next);
+        assertThat(reviews.groupSources(id, next)).isEqualTo(b);
+        var settlement = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(reviews.findGroup(id, old).settlementJson());
+        assertThat(settlement.path("switchedSources").asBoolean()).isTrue();
+        assertThat(reviews.findExercise(id, exercise).frozenPayload()).isNull();
+        assertThat(reviews.findEventByExercise(id, exercise)).isNull();
+        assertThat(reviews.findMembers(id, next)).extracting(ReviewRows.Member::favoriteId).containsExactly(shared, other);
+        assertThat(reviews.findMember(id, next, task.id()).holdsTask()).isTrue();
+        assertThat(reviews.findTask(id, task.id()).phase()).isEqualTo(task.phase());
+        assertThat(confirmed(starts.start(user, change, null, this::ready)).original().facts().groupId()).isEqualTo(next);
+        assertThatThrownBy(() -> starts.start(user, new ReviewCommand(UUID.randomUUID(), Operation.START, null, body),
+                null, this::ready)).isInstanceOfSatisfying(ApiProblem.class, e -> assertThat(e.code()).isEqualTo("REVIEW_STATE_STALE"));
+    }
+
     @Test void concurrentSameKindStartsReuseOneGroupAndOtherKindKeepsOriginalDueAndFirstRating() throws Exception {
         var user = user();
         var other = user();

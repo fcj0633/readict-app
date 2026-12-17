@@ -42,16 +42,18 @@ public class GroupStartService {
     private final ReviewWriteCoordinator coordinator;
     private final DictionaryMapper dictionary;
     private final GroupEligibility eligibility;
+    private final GroupTransactions groups;
     private final TransactionTemplate tx;
     private final Map<UUID, Scan> scans = new HashMap<>();
 
     public GroupStartService(ReviewRepository reviews, ReviewCommandExecutor commands, ReviewWriteCoordinator coordinator,
-                             DictionaryMapper dictionary, GroupEligibility eligibility, TransactionTemplate tx) {
+                             DictionaryMapper dictionary, GroupEligibility eligibility, GroupTransactions groups, TransactionTemplate tx) {
         this.reviews = reviews;
         this.commands = commands;
         this.coordinator = coordinator;
         this.dictionary = dictionary;
         this.eligibility = eligibility;
+        this.groups = groups;
         this.tx = tx;
     }
 
@@ -75,7 +77,8 @@ public class GroupStartService {
         var begin = new ArrayList<Scan>(1);
         var initial = commands.execute(principal, command, scope -> {
             var existing = reviews.findActiveGroup(scope.userId(), kind);
-            if (existing != null) return reuse(existing, command);
+            var reuse = reuseOrVerifyReplacement(existing, command);
+            if (reuse != null) return reuse;
             if (!command.sourceKeys().isEmpty()) {
                 var validKeys = reviews.sources(scope.userId()).stream().map(ReviewRows.Source::sourceKey)
                         .collect(java.util.stream.Collectors.toSet());
@@ -120,7 +123,7 @@ public class GroupStartService {
                 var proof = probe.verify(input);
                 if (proof == null || !proof.actionable(input)) throw reconcile();
                 if (proof.qualification().eligibility() == Eligibility.BLOCKED) {
-                    version = confirmBlock(principal, scan, version, input, proof);
+                    if (command.replaceGroupId() == null) version = confirmBlock(principal, scan, version, input, proof);
                     blockers = true;
                 } else {
                     ready.add(new CandidateProof(input, proof));
@@ -134,7 +137,7 @@ public class GroupStartService {
                         version, scan.activeVersion(), after, List.copyOf(ready), blockers));
             }
         }
-        if (reviews.findActiveGroup(scan.userId(), kind) != null) {
+        if (command.replaceGroupId() == null && reviews.findActiveGroup(scan.userId(), kind) != null) {
             return finish(principal, new Scan(scan.userId(), command, kind, scan.cutoff(), scan.expiresAt(),
                     version, scan.activeVersion(), after, List.copyOf(ready), blockers));
         }
@@ -175,13 +178,16 @@ public class GroupStartService {
     private StartResult finish(ReadictPrincipal principal, Scan scan) {
         var outcome = commands.execute(principal, scan.command(), scope -> {
             var existing = reviews.findActiveGroup(scope.userId(), scan.kind());
-            if (existing != null) return reuse(existing, scan.command());
+            var reuse = reuseOrVerifyReplacement(existing, scan.command());
+            if (reuse != null) return reuse;
             requireCurrent(scope, dictionary.lockActiveVersionForShare(), scan);
             if (!scan.expiresAt().isAfter(coordinator.now())) throw expired();
             if (scan.ready().isEmpty()) {
                 return terminal(scan.blockers() ? Outcome.BLOCKED_ONLY : Outcome.NO_DUE_WORK, null, false);
             }
             Instant now = coordinator.now();
+            for (var candidate : scan.ready()) verifyCandidate(scan, candidate.input());
+            if (existing != null) groups.closeForSourceSwitch(existing, scan.activeVersion(), now);
             UUID groupId = UUID.randomUUID();
             int size = scan.ready().size();
             reviews.insertGroup(new ReviewRows.Group(groupId, scope.userId(), scan.kind().name(), "ACTIVE",
@@ -191,7 +197,6 @@ public class GroupStartService {
             }
             int position = 0;
             for (var candidate : scan.ready()) {
-                verifyCandidate(scan, candidate.input());
                 var task = eligibility.store(candidate.input(), candidate.proof(), now);
                 position++;
                 reviews.insertMember(new ReviewRows.Member(groupId, task.id(), scope.userId(), task.favoriteId(),
@@ -206,11 +211,15 @@ public class GroupStartService {
         if (scope.userVersion() != scan.version() || activeVersion != scan.activeVersion()) throw stale();
     }
 
-    private Terminal reuse(ReviewRows.Group group, ReviewCommand command) {
-        if (!command.sourceKeys().equals(reviews.groupSources(group.userId(), group.id()))) {
-            throw new ApiProblem(409, "REVIEW_SCOPE_CONFLICT", "已有其他来源的新词组，请先完成当前组");
+    private Terminal reuseOrVerifyReplacement(ReviewRows.Group group, ReviewCommand command) {
+        UUID replace = command.replaceGroupId();
+        if (replace != null && (group == null || !replace.equals(group.id()))) throw stale();
+        if (group == null) return null;
+        if (command.sourceKeys().equals(reviews.groupSources(group.userId(), group.id()))) {
+            return terminal(Outcome.REUSED_GROUP, group.id(), false);
         }
-        return terminal(Outcome.REUSED_GROUP, group.id(), false);
+        if (replace != null) return null;
+        throw new ApiProblem(409, "REVIEW_SCOPE_CONFLICT", "已有其他来源的新词组，请在学习页切换书籍");
     }
 
     private static Terminal terminal(Outcome outcome, UUID groupId, boolean changed) {

@@ -26,10 +26,11 @@ export function routeStart(outcome: Resolution, kind: Kind, navigate: NavigateFu
   return true;
 }
 
-export function startReview(controller: ReviewController, home: Home, kind: Kind, signal: AbortSignal) {
+export function startReview(controller: ReviewController, home: Home, kind: Kind, signal: AbortSignal, replaceGroupId?: string) {
   return controller.execute(kind, { operation: 'START', target: null, groupId: null,
     body: { kind, expectedUserVersion: home.userVersion,
-      ...(kind === 'INITIAL' && home.sourceKeys ? { sourceKeys: home.sourceKeys } : {}) } }, signal);
+      ...(kind === 'INITIAL' && home.sourceKeys ? { sourceKeys: home.sourceKeys } : {}),
+      ...(replaceGroupId ? { replaceGroupId } : {}) } }, signal);
 }
 
 export function startMessage(outcome: Resolution | null) {
@@ -177,7 +178,7 @@ export function ReviewHome() {
         <div className="entry-notes">
           {!info && <p>{busy ? '正在读取学习状态…' : '学习状态暂时无法读取'}</p>}
           {pending && <p className="warn-text">{pending.scanToken ? '还有收藏待核验。' : '有一次操作尚未确认。'}</p>}
-          {initial && info?.activeGroup && <p>完成当前组后可切换书籍</p>}
+          {initial && info?.activeGroup && <p>可在学习页切换书籍</p>}
           {lost && <p className="warn-text">部分来源已移除，请重新选择书籍。</p>}
           {progress && <p>当前组完成 {progress.completed} / {progress.size} 词</p>}
           {!progress && info?.activeGroup && <p>{info.activeGroup.status === 'PAUSED' ? '当前组已暂停' : '有一组正在学习'}</p>}

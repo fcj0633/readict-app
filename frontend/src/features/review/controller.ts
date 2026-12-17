@@ -38,12 +38,13 @@ function readCommand(raw: string, scope: Scope): Command | null {
       || (value.scanToken !== undefined && (op !== 'START' || !isId(value.scanToken)))) return null;
     const body: Command['body'] = {};
     for (const [key, field] of Object.entries(value.body)) {
+      if (key === 'replaceGroupId' && (op !== 'START' || scope !== 'INITIAL' || !isId(field))) return null;
       if (key === 'sourceKeys') {
         if (op !== 'START' || scope !== 'INITIAL' || !sourceKeys(field)) return null;
         body[key] = sourceKeys(field);
         continue;
       }
-      if (!knownFields.has(key) || (field !== null && typeof field !== 'string' && typeof field !== 'boolean')
+      if ((key !== 'replaceGroupId' && !knownFields.has(key)) || (field !== null && typeof field !== 'string' && typeof field !== 'boolean')
         || (typeof field === 'string' && field.length > 100)) return null;
       body[key] = field;
     }
@@ -149,6 +150,10 @@ export class ReviewController {
       || (['REVEAL', 'CORRECT', 'REOPEN', 'SUBMIT'].includes(command.operation) && original.exerciseId !== command.target)
       || (current && 'groupId' in current && current.groupId !== original.groupId)) return invalid();
     if (this.pending(scope)?.requestId === command.requestId) {
+      if (scope === 'INITIAL' && command.operation === 'START' && command.body.replaceGroupId && original.groupId) {
+        this.rememberSources(sourceKeys(command.body.sourceKeys));
+        this.clearSaved(scope);
+      }
       if (scope !== 'preferences' && command.operation === 'SUBMIT' && original.groupId) this.put('saved:' + scope, original.groupId);
       this.put(scope, null);
     }

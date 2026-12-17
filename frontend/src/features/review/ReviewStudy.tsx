@@ -4,12 +4,12 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { UUID } from '../../app/routes';
 import { object } from '../../lib/http';
-import { reviewApi, type Group, type Kind, type Operation, type Prompt as Question, type Revealed } from './api';
-import { homeKind, type Resolution } from './controller';
+import { reviewApi, type Group, type Home, type Kind, type Operation, type Prompt as Question, type Revealed } from './api';
+import { homeKind, studyPath, type Resolution } from './controller';
 import { Feedback, Prompt, WordHead } from './Exercise';
-import { issueText, Notice } from './ReviewHome';
+import { issueText, Notice, startMessage, startReview } from './ReviewHome';
 import { useReview, useReviewWork } from './ReviewSession';
-import { sourceLabel } from './SourcePicker';
+import { SourcePicker } from './SourcePicker';
 import { StudyHeader } from './StudyHeader';
 
 type Action = 'SELECT_OPTION' | 'SHOW_ANSWER' | 'KNOW' | 'DONT_KNOW';
@@ -22,7 +22,7 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
   const entry = useRef(object(location.state) ? location.state : {});
   const { run, busy, error } = useReviewWork();
   const [group, setGroup] = useState<Group | null>(null);
-  const [sources, setSources] = useState<import('./api').Home['sources']>([]);
+  const [home, setHome] = useState<Home | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [hideExercise, setHideExercise] = useState(false);
   const [autoAudio, setAutoAudio] = useState<boolean>();
@@ -65,6 +65,10 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
 
   async function afterWrite(result: Resolution, signal: AbortSignal) {
     if (result.state !== 'confirmed' || !result.original.groupId) return null;
+    if (result.original.operation === 'START') {
+      entry.current = { groupId: result.original.groupId };
+      void navigate(studyPath(kind), { replace: true, state: entry.current });
+    }
     if (result.original.operation === 'SUBMIT') setHideExercise(true);
     return result.current && 'groupId' in result.current ? showGroup(result.current, signal)
       : fetchGroup(result.original.groupId, signal);
@@ -94,11 +98,11 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
 
     const home = await reviewApi.home(signal);
     signal.throwIfAborted();
-    setSources(home.sources);
+    setHome(home);
     setAutoAudio(home.preferences.autoAudio);
     const wanted = entry.current.groupId;
-    const id = (typeof wanted === 'string' && UUID.test(wanted) ? wanted : null)
-      ?? controller.savedGroup(kind) ?? homeKind(home, kind).activeGroup?.groupId;
+    const id = controller.savedGroup(kind) ?? homeKind(home, kind).activeGroup?.groupId
+      ?? (typeof wanted === 'string' && UUID.test(wanted) ? wanted : null);
     if (!latest && id) latest = await fetchGroup(id, signal);
     setLoaded(true);
     if (!latest) return;
@@ -130,13 +134,35 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
         const latest = await afterWrite(resolution, signal);
         if (latest) await prepare(latest, signal);
         else if (resolution.state === 'confirmed' && !resolution.original.groupId) {
-          setNote('当前没有可建立的学习组。');
+          if (!group) await load(signal, false);
+          setNote(startMessage(resolution));
         }
         return;
       }
       if (!group) { await load(signal, false); return; }
       const latest = await fetchGroup(group.groupId, signal);
       await prepare(latest, signal);
+    });
+  }
+
+  function switchSources(keys: string) {
+    if (kind !== 'INITIAL' || !group || group.status === 'TERMINAL' || group.sourceKeys === keys) return;
+    void run(async signal => {
+      setNote(null);
+      const target = await reviewApi.home(signal, keys);
+      signal.throwIfAborted();
+      setHome(target);
+      const active = target.initial.activeGroup;
+      if (active?.groupId !== group.groupId || active.groupRevision !== group.groupRevision) {
+        if (active) await fetchGroup(active.groupId, signal);
+        else await fetchGroup(group.groupId, signal);
+        setNote('学习组已变化，请重新选择书籍。');
+        return;
+      }
+      const result = await startReview(controller, target, kind, signal, group.groupId);
+      const next = await afterWrite(result, signal);
+      if (next) await prepare(next, signal);
+      else if (result.state === 'confirmed') setNote(startMessage(result));
     });
   }
 
@@ -194,8 +220,14 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
   const progress = group ? { completed: group.progress.C, size: group.progress.N - group.progress.R, blocked: group.progress.B } : undefined;
 
   return <div className="review-ui"><main className="study" aria-label={kind === 'INITIAL' ? '新词学习' : '旧词复习'}>
-    <StudyHeader kind={kind} source={group?.sourceKeys ? sourceLabel(group.sourceKeys, sources) : undefined} progress={progress} onExit={pause} exitDisabled={busy} audio={autoAudio}
+    <StudyHeader kind={kind} progress={progress} onExit={pause} exitDisabled={busy} audio={autoAudio}
       audioDisabled={busy} onAudio={autoAudio === undefined ? undefined : changeAudio} />
+    {kind === 'INITIAL' && group && group.status !== 'TERMINAL' && home && (home.sources.length > 0 || group.sourceKeys) && (
+      <div className="study-sources">
+        <SourcePicker home={{ ...home, sourceKeys: group.sourceKeys }} disabled={busy || !!pending || !!error}
+          onApply={switchSources} switching />
+      </div>
+    )}
     {exercise && <WordHead key={exercise.exerciseId} question={exercise} auto={autoAudio === true} />}
     <div className="study-body" ref={bodyRef}>
       <div className="measure">

@@ -22,7 +22,7 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
 
     public enum Operation {
         PUT_PREFERENCES(false, Set.of("expectedUserVersion", "autoAudio", "zoneId")),
-        START(false, Set.of("kind", "expectedUserVersion", "sourceKeys")),
+        START(false, Set.of("kind", "expectedUserVersion", "sourceKeys", "replaceGroupId")),
         RESUME(true, GROUP_VERSION), PAUSE(true, GROUP_VERSION), RETRY(true, GROUP_VERSION),
         SELECT(true, GROUP_VERSION), PUBLISH(true, Set.of("slotRevision")),
         REVEAL(true, Set.of("slotRevision", "attemptRevision", "action", "optionId")),
@@ -54,6 +54,11 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
                     throw new IllegalArgumentException("Only initial groups accept a non-empty source filter");
                 }
                 value = InitialSources.canonical(keys);
+            } else if ("replaceGroupId".equals(field)) {
+                if (!body.containsKey(field)) continue;
+                if (body.get("kind") != Kind.INITIAL || !(value instanceof UUID)) {
+                    throw new IllegalArgumentException("Only initial groups can switch sources");
+                }
             } else validate(field, value);
             typed.put(field, value);
         }
@@ -80,6 +85,10 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
 
     public String sourceKeys() {
         return body.containsKey("sourceKeys") ? (String) body.get("sourceKeys") : "";
+    }
+
+    public UUID replaceGroupId() {
+        return (UUID) body.get("replaceGroupId");
     }
 
     public byte[] fingerprint() {

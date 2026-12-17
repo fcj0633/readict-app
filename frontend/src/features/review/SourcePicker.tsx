@@ -14,8 +14,9 @@ export function missingSources(home: Home) {
   return !!home.sourceKeys && home.sourceKeys.split(',').some(key => !home.sources.some(item => item.key === key));
 }
 
-export function SourcePicker({ home, disabled, onApply }: {
-  home: Home; disabled: boolean; onApply: (keys: string) => void;
+export function SourcePicker({ home, disabled, onApply, switching }: {
+  home: Pick<Home, 'sources' | 'sourceKeys' | 'allInitialPending'>;
+  disabled: boolean; onApply: (keys: string) => void; switching?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [selection, setSelection] = useState<string[]>([]);
@@ -42,7 +43,8 @@ export function SourcePicker({ home, disabled, onApply }: {
           <h2 id="source-title">选择新词来源</h2>
           <button type="button" className="icon-button" aria-label="关闭" onClick={() => dialog.current?.close()}><X size={18} /></button>
         </div>
-        <p>按收藏时的书名筛选，可多选。旧词仍复习全部到期单词。</p>
+        <p>{switching ? '可同时选择多本书。切换后，已提交的进度会保留，当前未提交的答案会清除。'
+          : '按收藏时的书名筛选，可多选。旧词仍复习全部到期单词。'}</p>
         <label className="source-search"><Search size={17} aria-hidden />
           <input type="search" aria-label="搜索书名" placeholder="搜索书名" value={search} onChange={event => setSearch(event.target.value)} />
         </label>
@@ -64,7 +66,7 @@ export function SourcePicker({ home, disabled, onApply }: {
           <button type="button" className="button primary" disabled={disabled} onClick={() => {
             dialog.current?.close();
             onApply([...selection].sort().join(','));
-          }}>确认选择</button>
+          }}>{switching ? '切换书籍' : '确认选择'}</button>
         </div>
       </div>
     </dialog>

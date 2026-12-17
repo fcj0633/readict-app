@@ -180,6 +180,25 @@ public class GroupTransactions {
 
     void save(State before, List<Entry> entries, String status, UUID slotTask, UUID slotExercise,
               long tail, long p, long e, Instant at) {
+        save(before, entries, status, slotTask, slotExercise, tail, p, e, at, false);
+    }
+
+    void closeForSourceSwitch(ReviewRows.Group group, long activeVersion, Instant at) {
+        var state = load(group, activeVersion);
+        clearUnconfirmedExercise(state, at);
+        var remaining = state.members().stream().map(entry -> {
+            var member = entry.fact();
+            return member.disposition() == Disposition.WAITING
+                    ? entry.withMember(new GroupSchedule.Member(member.taskId(), member.waitOrder(),
+                            member.lastPracticeSeq(), Disposition.REMOVED, member.eligibility()), false)
+                    : entry;
+        }).toList();
+        save(state, remaining, group.status(), null, null, group.waitHighWater(), group.practiceSeq(),
+                group.errorCount(), at, true);
+    }
+
+    private void save(State before, List<Entry> entries, String status, UUID slotTask, UUID slotExercise,
+                      long tail, long p, long e, Instant at, boolean switchedSources) {
         var group = before.group();
         if ("TERMINAL".equals(group.status())) throw stale();
         var counts = GroupSchedule.counts(entries.stream().map(Entry::fact).toList(), p, e);
@@ -189,7 +208,7 @@ public class GroupTransactions {
             if (slotExercise != null) throw reconcile();
             status = "TERMINAL";
             slotTask = null;
-            settlement = settlement(entries, counts);
+            settlement = settlement(entries, counts, switchedSources);
         }
         for (int i = 0; i < entries.size(); i++) {
             var entry = entries.get(i);
@@ -205,9 +224,10 @@ public class GroupTransactions {
                 outcome == null ? null : at, group.createdAt(), at), group.revision());
     }
 
-    private static String settlement(List<Entry> entries, Counts counts) {
+    private static String settlement(List<Entry> entries, Counts counts, boolean switchedSources) {
         var json = JSON.createObjectNode().put("schemaVersion", 1).put("N", counts.n()).put("R", counts.r())
                 .put("C", counts.c()).put("P", counts.p()).put("E", counts.e()).put("B", counts.b());
+        if (switchedSources) json.put("switchedSources", true);
         var members = json.putArray("members");
         for (var entry : entries) {
             var member = entry.row();

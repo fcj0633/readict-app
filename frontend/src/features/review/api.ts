@@ -51,6 +51,7 @@ const progress = row({ N: count, R: count, C: count, B: maybe(count), P: version
 const slot = row({ state: choice('EMPTY', 'PREPARING', 'PUBLISHED'), slotRevision: version, taskId: maybe(uuid), exerciseId: maybe(uuid) });
 const sense = row({ pos: text, text });
 const settlement = row({
+  switchedSources: (value: unknown) => value === undefined ? false : bool(value),
   outcome: choice('COMPLETE', 'PARTIAL', 'SYSTEM_BLOCKED', 'INVALID'), endedAt: time, progress,
   members: list(row({ taskId: uuid, position: count, result: choice('DONE', 'BLOCKED', 'REMOVED'), headword: maybe(text), sense: maybe(sense) })),
 });

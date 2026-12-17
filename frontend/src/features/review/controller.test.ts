@@ -97,10 +97,11 @@ test('scoped start keeps the entire canonical selection across scan, reload and 
   const first = new ReviewController('scope', storage, api, () => requestId);
   const signal = new AbortController().signal;
   await first.execute('INITIAL', { operation: 'START', target: null, groupId: null,
-    body: { kind: 'INITIAL', expectedUserVersion: '1', sourceKeys: keys } }, signal);
+    body: { kind: 'INITIAL', expectedUserVersion: '1', sourceKeys: keys, replaceGroupId: groupId } }, signal);
   const reloaded = new ReviewController('scope', storage, api);
   assert.equal(reloaded.pending('DUE'), null);
   await reloaded.recover('INITIAL', true, signal);
   assert.deepEqual(sent[1], { ...sent[0], scanToken: groupId });
   assert.equal(sent[1].body.sourceKeys, keys);
+  assert.equal(sent[1].body.replaceGroupId, groupId);
 });
