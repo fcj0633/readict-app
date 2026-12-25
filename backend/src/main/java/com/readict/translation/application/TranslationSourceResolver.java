@@ -7,6 +7,7 @@ import com.readict.translation.infrastructure.TranslationProperties;
 import com.readict.library.infrastructure.persistence.mapper.*;
 import com.readict.lexical.application.LookupSourceValidator;
 import com.readict.lexical.core.DictionaryJson;
+import com.readict.lexical.core.DictionaryProvider;
 import com.readict.reading.application.ReadingIndexCache;
 import com.readict.shared.web.ApiProblem;
 import com.readict.favorites.infrastructure.persistence.FavoriteRepository;
@@ -15,9 +16,9 @@ import tools.jackson.databind.JsonNode;
 public class TranslationSourceResolver {
     private final BookMapper books;private final BookArtifactMapper artifacts;private final LookupSourceValidator words;private final ReadingIndexCache indexes;private final TranslationProperties config;
     private final FavoriteRepository favorites;
-    public TranslationSourceResolver(BookMapper b,BookArtifactMapper a,LookupSourceValidator w,ReadingIndexCache i,TranslationProperties c){this(b,a,w,i,c,null);}
+    private final DictionaryProvider dictionary;
     @org.springframework.beans.factory.annotation.Autowired
-    public TranslationSourceResolver(BookMapper b,BookArtifactMapper a,LookupSourceValidator w,ReadingIndexCache i,TranslationProperties c,FavoriteRepository f){books=b;artifacts=a;words=w;indexes=i;config=c;favorites=f;}
+    public TranslationSourceResolver(BookMapper b,BookArtifactMapper a,LookupSourceValidator w,ReadingIndexCache i,TranslationProperties c,FavoriteRepository f,DictionaryProvider d){books=b;artifacts=a;words=w;indexes=i;config=c;favorites=f;dictionary=d;}
     public String resolve(UUID user,Request r){
         if(r!=null && "FAVORITE_EXAMPLE".equals(r.kind())) {
             if(!"en".equals(r.sourceLang()) || !"zh-CN".equals(r.targetLang()) || r.bookId()!=null || r.wordSource()!=null || r.passageSource()!=null || r.favoriteSource()==null || r.favoriteSource().favoriteId()==null || r.favoriteSource().exampleId()==null)
@@ -29,8 +30,9 @@ public class TranslationSourceResolver {
             String text=FavoriteRepository.text(row,"sentence_snapshot");validateText(text,config.getMaxCodePoints());return text;
         }
         if(r!=null && r.favoriteSource()!=null)throw new ApiProblem(400,"INVALID_REQUEST","请选择一种翻译来源");
-        if(r==null || r.bookId()==null || !"en".equals(r.sourceLang()) || !"zh-CN".equals(r.targetLang()) || !("WORD_SENTENCE".equals(r.kind()) || "PASSAGE".equals(r.kind()))) throw new ApiProblem(400,"INVALID_REQUEST","翻译请求格式有误");
-        boolean word="WORD_SENTENCE".equals(r.kind());
+        boolean explanation = r != null && "WORD_EXPLANATION".equals(r.kind());
+        if(r==null || r.bookId()==null || !"en".equals(r.sourceLang()) || !"zh-CN".equals(r.targetLang()) || !(explanation || "WORD_SENTENCE".equals(r.kind()) || "PASSAGE".equals(r.kind()))) throw new ApiProblem(400,"INVALID_REQUEST","翻译请求格式有误");
+        boolean word=explanation || "WORD_SENTENCE".equals(r.kind());
         if(word ? r.wordSource()==null || r.passageSource()!=null : r.passageSource()==null || r.wordSource()!=null) throw new ApiProblem(400,"INVALID_REQUEST","请选择一种翻译来源");
         var book=books.findOwned(r.bookId(),user);if(book==null) throw new ApiProblem(404,"BOOK_NOT_FOUND","书籍不存在");
         if(!"READY".equals(book.getStatus())) throw new ApiProblem(409,"BOOK_NOT_READY","书籍当前不可翻译");
@@ -38,7 +40,11 @@ public class TranslationSourceResolver {
         if(artifact!=null && "REVOKED".equals(artifact.getStatus())) throw new ApiProblem(409,"ARTIFACT_REVOKED","阅读数据已失效");
         if(artifact==null || !"READY".equals(artifact.getStatus())) throw new ApiProblem(409,"BOOK_NOT_READY","阅读数据未就绪");
         String text;
-        if(word) text=words.validate(artifact,r.wordSource()).sentence();
+        if(word) {
+            var source = words.validate(artifact, r.wordSource());
+            text = source.sentence();
+            if (explanation) requireDictionaryMiss(source.surface());
+        }
         else {
             var s=r.passageSource();
             if(!artifact.getId().equals(s.artifactId()) || s.spineHref()==null || s.spineHref().isBlank() || s.spineHref().length()>512
@@ -62,6 +68,17 @@ public class TranslationSourceResolver {
             text=canonical.toString();if(!text.equals(s.text()))throw invalid();
         }
         validateText(text,config.getMaxCodePoints());return text;
+    }
+    private void requireDictionaryMiss(String surface) {
+        String status;
+        try {
+            status = dictionary.lookup(surface, null).status();
+        } catch (DictionaryJson.DictionaryFailure unavailable) {
+            throw new ApiProblem(503, "DICTIONARY_UNAVAILABLE", "词典暂不可用，暂时无法核对该词");
+        }
+        if (!"NOT_FOUND".equals(status)) {
+            throw new ApiProblem(409, "WORD_EXPLANATION_NOT_AVAILABLE", "仅支持解释词典未收录的英文单词，请重新查词");
+        }
     }
     public Map<String,Object> requireOwned(UUID user,Request request) {
         var source=request.favoriteSource();

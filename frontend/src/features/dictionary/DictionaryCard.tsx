@@ -46,6 +46,11 @@ function displayLemma(region: LookupRegion | undefined, surface: string): string
   return region?.lemma || region?.headword || surface;
 }
 
+function WordExplanation({ bookId, selection }: { bookId: string; selection: TextSelection }) {
+  const translation = useTranslation({ kind: 'WORD_EXPLANATION', bookId, wordSource: selection.source });
+  return <TranslationPanel translation={translation} label="AI 解释这个词" explanation />;
+}
+
 export function DictionaryCard({ bookId, selection, state, activeRegion, playback, onRegion, onRetry, onPlay, onClose }: Props) {
   const translation = useTranslation({ kind: 'WORD_SENTENCE', bookId, wordSource: selection.source });
   const cardRef = useRef<HTMLElement | null>(null);
@@ -130,7 +135,6 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
     {state.phase === 'ready' && data && <>
       {data.status === 'NOT_FOUND' && !reference && <div className="dictionary-empty">
         <p>未收录「{data.source.surface}」。</p>
-        <span>原文仍可继续阅读，换一个词试试。</span>
       </div>}
       {data.status === 'UNSUPPORTED_QUERY' && <div className="dictionary-empty">
         <p>暂不支持这个查询。</p>
@@ -156,6 +160,7 @@ export function DictionaryCard({ bookId, selection, state, activeRegion, playbac
 
 
       </>}
+      {data.status === 'NOT_FOUND' && <WordExplanation bookId={bookId} selection={selection} />}
     </>}
     <TranslationPanel translation={translation} caption="原文语境" label={selection.contextKind === 'fragment' ? '翻译原文片段' : '翻译原句'}>
       <p className="translation-source" lang="en">{context.before}<mark>{context.word}</mark>{context.after}</p>

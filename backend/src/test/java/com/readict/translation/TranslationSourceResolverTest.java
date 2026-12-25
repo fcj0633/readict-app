@@ -16,7 +16,9 @@ import com.readict.shared.web.ApiProblem;
 class TranslationSourceResolverTest {
  final UUID user=UUID.randomUUID(),bookId=UUID.randomUUID(),artifactId=UUID.randomUUID();
  final BookMapper books=mock(BookMapper.class);final BookArtifactMapper artifacts=mock(BookArtifactMapper.class);final ReadingIndexCache indexes=mock(ReadingIndexCache.class);
- final TranslationSourceResolver resolver=new TranslationSourceResolver(books,artifacts,mock(LookupSourceValidator.class),indexes,new TranslationProperties());
+ final TranslationSourceResolver resolver=new TranslationSourceResolver(books,artifacts,mock(LookupSourceValidator.class),indexes,new TranslationProperties(),
+         mock(com.readict.favorites.infrastructure.persistence.FavoriteRepository.class),
+         mock(com.readict.lexical.core.DictionaryProvider.class));
  @BeforeEach void setup(){
   var book=mock(BookEntity.class);when(book.getStatus()).thenReturn("READY");when(book.getActiveArtifactId()).thenReturn(artifactId);when(books.findOwned(bookId,user)).thenReturn(book);
   var artifact=mock(BookArtifactEntity.class);when(artifact.getId()).thenReturn(artifactId);when(artifact.getStatus()).thenReturn("READY");when(artifacts.selectById(artifactId)).thenReturn(artifact);

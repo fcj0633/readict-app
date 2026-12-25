@@ -37,16 +37,20 @@ public class TranslationService {
     private Response translateResolved(UUID user,UUID request,Request body){
         if(!config.isEnabled())throw new ApiProblem(503,"TRANSLATION_UNAVAILABLE","翻译功能尚未启用");
         String exact=sources.resolve(user,body);
-        byte[] cache=hash(DictionaryJson.json(List.of("m07-v1","qwen","qwen-mt-flash","en","zh-CN",exact)));
+        boolean explanation = "WORD_EXPLANATION".equals(body.kind());
+        boolean persistent = !explanation && config.isPersistResults();
+        byte[] cache = explanation
+                ? hash(DictionaryJson.json(List.of("word-explanation-v1", exact, body.wordSource().wordStart(), body.wordSource().wordEnd())))
+                : hash(DictionaryJson.json(List.of("m07-v1","qwen","qwen-mt-flash","en","zh-CN",exact)));
         byte[] requestHash="FAVORITE_EXAMPLE".equals(body.kind())
             ? hash(DictionaryJson.json(List.of("m07-favorite-request-v1",body,exact)))
             : hash(DictionaryJson.json(List.of("m07-request-v1",new LegacyRequest(body))));
         String key=user+":"+HexFormat.of().formatHex(cache);
-        var previous=db.receipt(bytes(user),bytes(request));if(previous!=null)return replay(user,previous,requestHash,key,exact);
+        var previous=db.receipt(bytes(user),bytes(request));if(previous!=null)return replay(user,previous,requestHash,key,exact,persistent);
         CompletableFuture<Response> flight=new CompletableFuture<>();var existing=flights.putIfAbsent(key,flight);
         boolean leader=existing==null, acquired=false,reserved=false;
         try {
-            Response cached=leader ? cached(user,cache,key,exact) : null;
+            Response cached=leader ? cached(user,cache,key,exact,persistent) : null;
             if(leader && cached==null){
                 acquired=slots.tryAcquire();if(!acquired)throw new ApiProblem(429,"TRANSLATION_BUSY","翻译服务繁忙，请稍后重试",2);
             }
@@ -56,7 +60,7 @@ public class TranslationService {
                     Instant now=clock.instant();db.insertReceipt(bytes(user),bytes(request),requestHash,cache,now,now.plusSeconds(86400));
                     if(charge)rates.reserveTranslation(user,exact.codePointCount(0,exact.length()),config.getPerUserHour(),config.getPerUserDayChars(),config.getGlobalDayChars());
                 });reserved=true;
-            } catch(DuplicateKeyException duplicate){return replay(user,db.receipt(bytes(user),bytes(request)),requestHash,key,exact);}
+            } catch(DuplicateKeyException duplicate){return replay(user,db.receipt(bytes(user),bytes(request)),requestHash,key,exact,persistent);}
             Response result;
             if(!leader){
                 try{result=existing.get(config.getTotalTimeoutMs()+1000L,TimeUnit.MILLISECONDS);}
@@ -65,9 +69,13 @@ public class TranslationService {
                 catch(ExecutionException e){if(e.getCause() instanceof ApiProblem p)throw p;throw unknown();}
             } else if(cached!=null)result=cached;
             else {
-                long started=System.nanoTime();var output=provider.translate(exact);Instant now=clock.instant();
+                long started=System.nanoTime();
+                var output = explanation
+                        ? provider.explainWord(exact, body.wordSource().wordStart(), body.wordSource().wordEnd())
+                        : provider.translate(exact);
+                Instant now=clock.instant();
                 org.slf4j.LoggerFactory.getLogger(TranslationService.class).info("translation request={} providerMs={} inputTokens={} outputTokens={}",request,(System.nanoTime()-started)/1000000,output.inputTokens(),output.outputTokens());
-                UUID id=config.isPersistResults()?UUID.randomUUID():null;
+                UUID id=persistent?UUID.randomUUID():null;
                 if(id!=null){
                     UUID insertedId=id;
                     tx.executeWithoutResult(status -> db.saveCache(bytes(insertedId),bytes(user),cache,exact,output.text(),now,now.plusSeconds(86400L*config.getCacheTtlDays())));
@@ -89,15 +97,15 @@ public class TranslationService {
             if(leader)flight.completeExceptionally(problem);throw problem;
         } finally {if(acquired)slots.release();if(leader)flights.remove(key,flight);}
     }
-    private Response replay(UUID user,Map<String,Object> r,byte[] hash,String key,String exact){
+    private Response replay(UUID user,Map<String,Object> r,byte[] hash,String key,String exact,boolean persistent){
         if(r==null)throw unknown();
         if(!MessageDigest.isEqual(hash,(byte[])r.get("request_hash")))throw new ApiProblem(409,"IDEMPOTENCY_KEY_REUSED","请求编号已用于其他翻译");
         if(!time(r,"expires_at").isAfter(clock.instant()))throw expired();
         switch(text(r,"state")){
             case "SUCCESS": {
                 Response value=null;
-                if(config.isPersistResults() && r.get("translation_id")!=null){var row=db.byId(bytes(user),r.get("translation_id"),clock.instant());if(row!=null)value=fromRow(row,exact);}
-                else if(!config.isPersistResults())value=remembered(key);
+                if(persistent && r.get("translation_id")!=null){var row=db.byId(bytes(user),r.get("translation_id"),clock.instant());if(row!=null)value=fromRow(row,exact);}
+                else if(!persistent)value=remembered(key);
                 if(value==null)throw expired();return hit(value);
             }
             case "FAILED": {String code=text(r,"error_code");throw new ApiProblem(code.equals("TRANSLATION_INVALID_RESPONSE")?502:503,code,"上次翻译未完成，可主动重新翻译");}
@@ -105,8 +113,8 @@ public class TranslationService {
             default:throw unknown();
         }
     }
-    private Response cached(UUID user,byte[] cache,String key,String exact){
-        if(config.isPersistResults()){var row=db.cache(bytes(user),cache,clock.instant());return row==null?null:fromRow(row,exact);}
+    private Response cached(UUID user,byte[] cache,String key,String exact,boolean persistent){
+        if(persistent){var row=db.cache(bytes(user),cache,clock.instant());return row==null?null:fromRow(row,exact);}
         var value=remembered(key);return value==null?null:hit(value);
     }
     private void idValueCheck(Map<String,Object> row,String exact){

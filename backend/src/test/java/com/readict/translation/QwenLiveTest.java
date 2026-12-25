@@ -8,6 +8,18 @@ import com.readict.translation.infrastructure.*;
 import static org.assertj.core.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named="READICT_M07_LIVE_SMOKE",matches="true")
 class QwenLiveTest {
+ @Test void contextualWordExplanationUsesQwenFlash() {
+  var config = new TranslationProperties();
+  config.setEnabled(true);
+  config.setApiKey(System.getenv("DASHSCOPE_API_KEY"));
+  config.setBaseUrl(System.getenv("BAILIAN_BASE_URL"));
+  var provider = new QwenTranslationProvider(config, new ObjectMapper());
+  String sentence = "After lunch, Maya enjoyed a short nap on the sofa.";
+  int start = sentence.indexOf("nap");
+  var result = provider.explainWord(sentence, start, start + 3);
+  assertThat(result.model()).isEqualTo("qwen-flash");
+  assertThat(result.text()).containsAnyOf("小睡", "午睡", "打盹");
+ }
  @Test void twoSelfAuthoredInputs() throws Exception {
   var c=new TranslationProperties();c.setEnabled(true);c.setApiKey(System.getenv("DASHSCOPE_API_KEY"));c.setBaseUrl(System.getenv("BAILIAN_BASE_URL"));
   var json=new ObjectMapper();var provider=new QwenTranslationProvider(c,json);var rows=new ArrayList<Map<String,Object>>();

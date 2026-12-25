@@ -48,6 +48,7 @@ class TranslationIT {
     @Autowired com.readict.translation.application.TranslationService translations;
     @Autowired com.readict.translation.infrastructure.TranslationProperties config;
     @org.springframework.test.context.bean.override.mockito.MockitoBean com.readict.translation.domain.TranslationProvider provider;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean com.readict.lexical.core.DictionaryProvider dictionary;
     private JdbcTemplate jdbc;
     private final Set<UUID> users=new HashSet<>(),books=new HashSet<>();
     @BeforeEach void setup() throws Exception {
@@ -73,6 +74,56 @@ class TranslationIT {
     }
     private com.readict.translation.api.TranslationDtos.Request passage(Seed seed,String text,int start,int end){
         return new com.readict.translation.api.TranslationDtos.Request("PASSAGE",seed.bookId(),"en","zh-CN",null,new com.readict.translation.api.TranslationDtos.PassageSource(seed.artifactId(),HREF,List.of(new com.readict.translation.api.TranslationDtos.Segment("b-1",start,end)),text));
+    }
+    private com.readict.translation.api.TranslationDtos.Request explanation(Seed seed, int start, int end, String surface) {
+        String sentence = "The children see children.";
+        var source = new com.readict.lexical.api.DictionaryLookupDtos.SourceContext(seed.artifactId(), HREF, "b-1",
+                0, 26, sentence, surface, start, end, "epubcfi(/6/2)", "epubcfi(/6/2)",
+                new com.readict.lexical.api.DictionaryLookupDtos.Quote(sentence, "", " 100%_!"));
+        return new com.readict.translation.api.TranslationDtos.Request("WORD_EXPLANATION", seed.bookId(), "en", "zh-CN", source, null);
+    }
+
+    @Test void wordExplanationReusesQuotaAndReceiptsWithoutWritingTranslationOrFavoriteData() throws Exception {
+        config.setPersistResults(true);
+        var owner = seed();
+        var another = newUser();
+        var first = explanation(owner, 4, 12, "children");
+        var second = explanation(owner, 17, 25, "children");
+        var text = first.wordSource().sentence();
+        var key = UUID.randomUUID();
+        org.mockito.Mockito.when(dictionary.lookup("children", null))
+                .thenReturn(new com.readict.lexical.core.DictionaryProvider.LookupResult("NOT_FOUND", "children", null, null, null));
+        org.mockito.Mockito.when(provider.explainWord(text, 4, 12)).thenAnswer(invocation -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return new com.readict.translation.domain.TranslationProvider.Result("这里指孩子们。", "qwen-flash", null, null);
+        });
+        org.mockito.Mockito.when(provider.explainWord(text, 17, 25))
+                .thenReturn(new com.readict.translation.domain.TranslationProvider.Result("这里指其他孩子。", "qwen-flash", null, null));
+        assertThatThrownBy(() -> translations.translate(another, key, first)).isInstanceOf(ApiProblem.class)
+                .extracting("code").isEqualTo("BOOK_NOT_FOUND");
+        assertThatThrownBy(() -> translations.translate(owner.userId(), key, explanation(owner, 4, 12, "forged")))
+                .isInstanceOf(ApiProblem.class).extracting("code").isEqualTo("SOURCE_INVALID");
+        var result = translations.translate(owner.userId(), key, first);
+        assertThat(result.translationId()).isNull();
+        assertThat(result.text()).isEqualTo("这里指孩子们。");
+        assertThat(translations.translate(owner.userId(), key, first).cacheHit()).isTrue();
+        assertThat(translations.translate(owner.userId(), UUID.randomUUID(), first).cacheHit()).isTrue();
+        assertThatThrownBy(() -> translations.translate(owner.userId(), key, second)).isInstanceOf(ApiProblem.class)
+                .extracting("code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        assertThat(translations.translate(owner.userId(), UUID.randomUUID(), second).text()).isEqualTo("这里指其他孩子。");
+        assertThat(translations.translate(owner.userId(), UUID.randomUUID(), passage(owner, text, 0, 26)).text()).isEqualTo("测试译文");
+        for (String table : List.of("user_favorite_word", "review_profile", "review_task", "review_event")) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE user_id=?", Integer.class, bytes(owner.userId()))).isZero();
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sentence_translation WHERE user_id=?", Integer.class, bytes(owner.userId()))).isEqualTo(1);
+        org.mockito.Mockito.verify(provider).explainWord(text, 4, 12);
+        org.mockito.Mockito.verify(provider).explainWord(text, 17, 25);
+        org.mockito.Mockito.when(dictionary.lookup("children", null))
+                .thenReturn(new com.readict.lexical.core.DictionaryProvider.LookupResult("FOUND", "children", null, null, null));
+        assertThatThrownBy(() -> translations.translate(owner.userId(), UUID.randomUUID(), first)).isInstanceOf(ApiProblem.class)
+                .extracting("code").isEqualTo("WORD_EXPLANATION_NOT_AVAILABLE");
+        org.mockito.Mockito.verify(provider).translate(text);
+        org.mockito.Mockito.verifyNoMoreInteractions(provider);
     }
     @Test void replayCacheAndUserIsolation() throws Exception {
         var a=seed();var b=seed();var request=passage(a,"children",4,12);UUID key=UUID.randomUUID();

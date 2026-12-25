@@ -31,3 +31,9 @@ test('trusted card without receipt never enters source-only mode', () => {
   assert.ok(render('TRUSTED', 'receipt').includes('favorite-button-area'));
   assert.ok(render('NONE').includes('favorite-button-area'));
 });
+test('AI explanation is offered on a dictionary miss, including when related entries exist', () => {
+  assert.match(render('NONE'), /AI 解释这个词/);
+  assert.match(render('REFERENCE_ONLY'), /AI 解释这个词/);
+  assert.doesNotMatch(render('TRUSTED', 'receipt'), /AI 解释这个词/);
+  assert.doesNotMatch(render('NONE', null, 'error'), /AI 解释这个词/);
+});
