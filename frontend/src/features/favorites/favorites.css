@@ -26,7 +26,7 @@
 .favorite-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border-radius: 6px; background: #fff7f2; color: #7a3d2b; font-size: 13px; }
 .favorite-error button, .favorite-refresh { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; }
 .favorite-audio-error { grid-column: 1 / -1; padding: 0 0 8px; color: #8a3d2b; font-size: 12px; }
-.favorite-load { display: block; margin: 22px auto; padding: 9px 26px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--green); font: inherit; cursor: pointer; }
+.favorite-page-end { min-height: 1px; text-align: center; color: var(--muted); font-size: 13px; }
 .favorites-empty { text-align: center; padding: 64px 12px; }
 .favorites-empty h2 { margin: 14px 0 8px; font-size: 21px; }
 .favorites-empty p { margin: 0 auto 20px; color: var(--muted); font-size: 13px; line-height: 1.8; }

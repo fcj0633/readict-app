@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {safeReturnTo,parseReaderPath,loginHref} from './routes';
 const r='/reader/a0000000-0000-4000-8000-000000000001';
 test('safe routes preserve only scoped canonical deep links',()=>{
- for(const path of ['/books','/favorites','/account','/settings/reading',r,'/review','/review/new','/review/due','/review/summary/'+r.split('/').at(-1)])assert.equal(safeReturnTo(path),path);
- assert.equal(safeReturnTo('/settings'),'/settings/reading');
+ for(const path of ['/books','/favorites','/account',r,'/review','/review/new','/review/due','/review/summary/'+r.split('/').at(-1)])assert.equal(safeReturnTo(path),path);
+ for (const path of ['/settings', '/settings/reading', '/settings/pronunciation']) assert.equal(safeReturnTo(path), '/account');
  assert.equal(safeReturnTo(r+'?favorite=a0000000-0000-4000-8000-000000000002&context=a0000000-0000-4000-8000-000000000003'),r);
  assert.equal(safeReturnTo(r+'?favorite=x'),r);
  assert.equal(safeReturnTo('/favorites?from='+encodeURIComponent(r)),'/favorites?from='+encodeURIComponent(r));

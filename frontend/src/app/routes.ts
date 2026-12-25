@@ -10,7 +10,7 @@ export function safeReturnTo(raw: string | null): string {
   if (path.includes('%') || path.includes('//') || path.split('/').some(p => p === '.' || p === '..')) return '/books';
   const url = new URL(raw, 'https://readict.invalid');
   if (url.origin !== 'https://readict.invalid' || url.pathname !== path) return '/books';
-  if (['/settings', '/settings/pronunciation', '/settings/reading'].includes(path)) return '/settings/reading';
+  if (path === '/settings' || path.startsWith('/settings/')) return '/account';
   if (['/books', '/account'].includes(path)) return path;
   if (path === '/favorites') {
     const from = url.searchParams.get('from');

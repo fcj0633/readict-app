@@ -1,4 +1,4 @@
-import { ArrowLeft, Bookmark, List, Settings2 } from 'lucide-react';
+import { ArrowLeft, List, Settings2 } from 'lucide-react';
 import {Brand} from '../../components/ui/Brand';
 import type { ProgressStatus } from './progress/model';
 
@@ -28,20 +28,15 @@ export function ReaderPaperHeading({ title, chapter }: { title: string; chapter?
   </header>;
 }
 
-export function ReaderRail({ active, onToc, onFavorites, onSettings }: {
+export function ReaderRail({ active, onToc, onSettings }: {
   active: ReaderPanelName;
   onToc: () => void;
-  onFavorites: () => void;
   onSettings: () => void;
 }) {
   return <nav className="reader-rail" aria-label="阅读工具">
     <button type="button" className={`reader-tool${active === 'contents' ? ' active' : ''}`}
       data-label="目录" aria-label="章节目录" aria-pressed={active === 'contents'} onClick={onToc}>
       <List size={24} strokeWidth={1.6} aria-hidden="true" />
-    </button>
-    <button type="button" className="reader-tool" data-label="收藏"
-      aria-label="查看收藏" title="查看收藏" onClick={onFavorites}>
-      <Bookmark size={23} strokeWidth={1.6} aria-hidden="true" />
     </button>
     <button type="button" className={`reader-tool${active === 'settings' ? ' active' : ''}`}
       data-label="设置" aria-label="阅读设置" aria-pressed={active === 'settings'} onClick={onSettings}>

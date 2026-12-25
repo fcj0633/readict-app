@@ -153,7 +153,6 @@ export default function ReaderPage() {
           } else if (event.type === 'passage-selection') {
             closeLookup(false);
             if (event.selection) { lookupOpenRef.current = true; setPassage(event.selection); }
-            else if (event.error) setNotice('选区无法映射或超出限制，请选择同章连续英文正文（最多1000字符、16段）');
           } else if (event.type === 'selection') {
             if (event.selection) startLookup(event.selection);
             else if (event.error) {
@@ -404,8 +403,7 @@ export default function ReaderPage() {
       <article className="reader-paper">
         <div className="reader-paper-inner">
           <ReaderPaperHeading title={title} chapter={chapterLabel} />
-          <ReaderRail active={panel} onToc={() => togglePanel('contents')}
-            onFavorites={() => { closeLookup(); void (async () => { await saveLatestPosition(); navigate(`/favorites?from=${encodeURIComponent(`/reader/${bookId}`)}`, { state: { returnAnchor: engineRef.current?.anchor() } }); })(); }} onSettings={() => togglePanel('settings')} />
+          <ReaderRail active={panel} onToc={() => togglePanel('contents')} onSettings={() => togglePanel('settings')} />
           <div ref={hostRef} className="reader-canvas" data-phase={phase} />
           {progress.status === 'conflict' && <div className="reader-conflict" role="alert">
             <p>阅读位置已在其他窗口更新。</p>

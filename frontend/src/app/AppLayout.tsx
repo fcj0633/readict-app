@@ -6,7 +6,7 @@ import { useReviewBadge } from '../features/review/ReviewSession';
 export function RouteEffects() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const title = ({ '/books':'我的书架', '/favorites':'我的收藏', '/review':'单词学习', '/review/new':'新词学习', '/review/due':'旧词复习', '/account':'个人账户', '/settings/reading':'阅读设置', '/login':'登录', '/register':'注册', '/forgot-password':'找回密码', '/reset-password':'设置新密码', '/status':'服务状态' } as Record<string,string>)[pathname] ?? (pathname.startsWith('/review/summary/') ? '学习结算' : '阅读');
+    const title = ({ '/books':'我的书架', '/favorites':'我的收藏', '/review':'单词学习', '/review/new':'新词学习', '/review/due':'旧词复习', '/account':'个人账户', '/login':'登录', '/register':'注册', '/forgot-password':'找回密码', '/reset-password':'设置新密码', '/status':'服务状态' } as Record<string,string>)[pathname] ?? (pathname.startsWith('/review/summary/') ? '学习结算' : '阅读');
     document.title = 'Readict · ' + title;
     if (!pathname.startsWith('/reader/')) window.scrollTo(0,0);
   }, [pathname]);

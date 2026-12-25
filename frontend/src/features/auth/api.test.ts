@@ -14,5 +14,5 @@ test('decodes user independently of status responses and disallows external redi
   const value = { id: '00112233-4455-6677-8899-aabbccddeeff', email: null, phone: '+8613800138000', emailVerified: false, phoneVerified: false };
   assert.deepEqual(user(value), value); assert.throws(() => user({ status: 'UP' }));
   for (const target of ['https://example.com', '//example.com', 'javascript:alert(1)']) assert.equal(safeReturnTo(target), '/books');
-  assert.equal(safeReturnTo('/settings'), '/settings/reading');
+  assert.equal(safeReturnTo('/settings'), '/account');
 });

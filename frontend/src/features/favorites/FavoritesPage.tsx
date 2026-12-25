@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bookmark, ChevronRight, Loader2, Square, Volume2 } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Dialog } from '../../components/ui/Dialog';
@@ -51,6 +51,7 @@ function FavoriteLibrary() {
   const detailGeneration = useRef(0);
   const detailRequest = useRef<AbortController | null>(null);
   const moreRequest = useRef<AbortController | null>(null);
+  const pageEnd = useRef<HTMLDivElement>(null);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -91,7 +92,7 @@ function FavoriteLibrary() {
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') closeDetail(); };
     window.addEventListener('keydown', escape); return () => window.removeEventListener('keydown', escape);
   }, [wide, selectedId]);
-  async function more() {
+  const more = useCallback(async () => {
     if (!cursor || loading || moreRequest.current) return;
     const controller = new AbortController(); moreRequest.current = controller;
     const current = generation.current; setLoading(true); setError('');
@@ -104,7 +105,17 @@ function FavoriteLibrary() {
       }
     } catch (caught) { if (current === generation.current && !controller.signal.aborted) setError(message(caught)); }
     finally { if (moreRequest.current === controller) moreRequest.current = null; if (current === generation.current && !controller.signal.aborted) setLoading(false); }
-  }
+  }, [cursor, loading, sort, source]);
+  useEffect(() => {
+    const end = pageEnd.current;
+    if (!end || !cursor || loading || error) return;
+    let observing = true;
+    const observer = new IntersectionObserver(entries => {
+      if (observing && entries.some(entry => entry.isIntersecting)) void more();
+    });
+    observer.observe(end);
+    return () => { observing = false; observer.disconnect(); };
+  }, [cursor, error, loading, more]);
   async function open(id: string, retry = false) {
     if (selected.current === id && !retry) return;
     selected.current = id; setSelectedId(id); latestAudio.current.stop(); detailRequest.current?.abort();
@@ -142,7 +153,6 @@ function FavoriteLibrary() {
     {mutationError && <p className="favorite-error" role="alert">{mutationError}</p>}
     <div className={`favorites-layout${wide && selectedId ? ' has-detail' : ''}`}>
       <div className="favorites-list-region">
-        {error && <div className="favorite-error" role="alert">{error}<button type="button" onClick={() => cursor ? void more() : setReload(value => value + 1)}>重试</button></div>}
         {loading && items.length === 0 && <p role="status">正在读取收藏…</p>}
         {!loading && !error && items.length === 0 && !cursor && <div className="favorites-empty"><Bookmark size={30} strokeWidth={1.2} /><h2>{source ? '当前来源暂无收藏' : '把值得记住的词留在这里'}</h2>
           {source ? <button type="button" onClick={() => setSource('')}>查看全部来源</button> : <><p>阅读时收藏单词，原句会一起保存。</p><Link to="/books">去书架阅读</Link></>}</div>}
@@ -159,8 +169,11 @@ function FavoriteLibrary() {
             {audio.errors[word.id] && <small className="favorite-audio-error" role="alert">{audio.errors[word.id]}</small>}
           </article>;
         })}</div>
-        {!loading && items.length === 0 && cursor && <p className="favorite-empty-example">当前页已无收藏，可加载更多继续浏览。</p>}
-        {cursor && <button type="button" className="favorite-load" disabled={loading} onClick={() => void more()}>{loading ? '正在加载…' : '加载更多'}</button>}
+        {error && <div className="favorite-error" role="alert">{error}
+          <button type="button" onClick={() => cursor ? void more() : setReload(value => value + 1)}>重试</button></div>}
+        {cursor && <div className="favorite-page-end" ref={pageEnd}>
+          {loading && items.length > 0 && <p role="status">正在加载更多收藏…</p>}
+        </div>}
       </div>
       {wide && selectedId && <aside id="favorite-detail" className="favorite-detail-panel" aria-label="单词详情" ref={aside}>{content}</aside>}
     </div>
