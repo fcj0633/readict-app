@@ -45,7 +45,7 @@ record ReviewRequest(ReviewCommand command, UUID scanToken) {
                 else values.put(key, decodeField(key, value));
             }
             for (String field : fields) {
-                if (!node.has(field) && !Set.of("optionId", "scanToken", "sourceKeys", "replaceGroupId").contains(field)) throw invalid();
+                if (!node.has(field) && !Set.of("zoneId", "optionId", "scanToken", "sourceKeys", "replaceGroupId").contains(field)) throw invalid();
             }
             return new ReviewRequest(new ReviewCommand(uuid(requestId), operation, target, values), scan);
         } catch (JacksonException | IllegalArgumentException malformed) {

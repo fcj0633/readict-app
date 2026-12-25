@@ -108,7 +108,7 @@ public class ReviewController {
                                    @RequestBody String body) {
         var user = principal(auth);
         var request = ReviewRequest.decode(key, Operation.START, null, body);
-        var result = starts.start(user, request.command(), request.scanToken(), materials.probe(), true);
+        var result = starts.start(user, request.command(), request.scanToken(), materials.probe());
         if (result instanceof GroupStartService.ScanMore scan) {
             return ok(new ScanResponse(null, "SCAN_MORE", "CONTINUE_SCAN", scan.token()));
         }

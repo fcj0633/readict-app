@@ -57,7 +57,6 @@ function Summary({ id }: { id: string }) {
       const latest = await reviewApi.home(signal, group?.sourceKeys);
       signal.throwIfAborted();
       setHome(latest);
-      if (!latest.zoneId) { end(); return; }
       const active = homeKind(latest, kind).activeGroup;
       if (kind === 'INITIAL' && (latest.sourceKeys !== group?.sourceKeys || missingSources(latest)
           || (active && active.sourceKeys !== latest.sourceKeys))) { end(); return; }

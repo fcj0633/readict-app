@@ -199,7 +199,7 @@ export function ReviewStudy({ kind }: { kind: Kind }) {
       const outcome = controller.pending('preferences')
         ? await controller.recover('preferences', true, signal)
         : await controller.execute('preferences', { operation: 'PUT_PREFERENCES', target: null, groupId: null,
-          body: { expectedUserVersion: settings.userVersion, zoneId: settings.zoneId, autoAudio: enabled } }, signal);
+          body: { expectedUserVersion: settings.userVersion, autoAudio: enabled } }, signal);
       if (outcome.state === 'confirmed') {
         const latest = outcome.current && 'autoAudio' in outcome.current ? outcome.current : await reviewApi.settings(signal);
         signal.throwIfAborted();

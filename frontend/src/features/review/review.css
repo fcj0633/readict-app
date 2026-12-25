@@ -30,7 +30,6 @@
   :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
   button, a { -webkit-tap-highlight-color: transparent; }
   svg { flex: none; }
-  .home-main { width: min(960px, calc(100% - 48px)); margin: 0 auto; padding: 32px 0 40px; flex: 1; }
   h1 { font-size: 28px; font-weight: 650; line-height: 1.3; }
   .intro { color: var(--secondary); margin-top: 8px; font-size: 15px; }
   .today, .summary-stats { display: flex; flex-wrap: wrap; margin: 0; }
@@ -211,7 +210,6 @@
   .member-status.blocked { color: var(--warning); }
   .summary-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
   @media (max-width: 767px) {
-    .home-main { width: calc(100% - 32px); }
     .entries { grid-template-columns: 1fr; gap: 16px; }
   }
   @media (max-width: 600px) {
@@ -237,10 +235,6 @@
     .spinner { animation: none; }
   }
 
-  .home-main { width: min(960px, 100%); padding-block-start: 4px; }
-  .zone-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
-  .zone-form label { display: grid; gap: 5px; }
-  .zone-form input { min-height: 48px; padding: 8px; border: 1px solid var(--control-line); border-radius: 7px; }
   .state-panel { padding-block: 24px; }
   .state-panel p { margin-bottom: 12px; }
   .example .translation-source { font-size: 20px; overflow-wrap: anywhere; word-break: normal; }
@@ -254,9 +248,4 @@
     .audio-note { white-space: normal; }
   }
 }
-.review-nav-count { background: #edf3f0; border-radius: 20px; padding: 0 6px; font-size: 12px; }
-@media (max-width: 460px) {
-  .app-header-inner:has(.review-nav-count) .app-brand > span:last-child { display: none; }
-  .app-header-inner:has(.review-nav-count) nav { gap: clamp(6px, 3vw, 14px); }
-  .app-header-inner:has(.review-nav-count) { gap: clamp(8px, 4vw, 16px); }
-}
+.review-home > .review-ui { background: transparent; }

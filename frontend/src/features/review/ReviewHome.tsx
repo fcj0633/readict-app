@@ -1,7 +1,8 @@
 import { CircleAlert } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, type NavigateFunction } from 'react-router-dom';
 
+import { PageHeading } from '../../app/AppLayout';
 import { ApiError } from '../../lib/api';
 import { reviewApi, type Home, type Kind } from './api';
 import { homeKind, studyPath, type Resolution, type ReviewController } from './controller';
@@ -51,8 +52,6 @@ export function ReviewHome() {
   const [groupProgress, setGroupProgress] = useState<Partial<Record<Kind, { completed: number; size: number }>>>({});
   const [outcome, setOutcome] = useState<Resolution | null>(null);
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [zoneId, setZoneId] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
 
   async function readHome(signal: AbortSignal, keys = controller.initialSources()) {
     let latest = await reviewApi.home(signal, keys).catch(failure => {
@@ -91,7 +90,6 @@ export function ReviewHome() {
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('focus', refresh);
-      setCount(null);
     };
   }, [run, setCount]);
 
@@ -154,7 +152,6 @@ export function ReviewHome() {
         void navigate(studyPath(kind), { state: { groupId: active.groupId, resume: true } });
         return;
       }
-      if (!latest.zoneId) { setEditing(true); return; }
       const started = await startReview(controller, latest, kind, signal);
       signal.throwIfAborted();
       if (!routeStart(started, kind, navigate)) {
@@ -164,25 +161,10 @@ export function ReviewHome() {
     });
   }
 
-  function changeZone(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void run(async signal => {
-      const settings = await reviewApi.settings(signal);
-      const prior = controller.pending('preferences');
-      const response = prior ? await controller.recover('preferences', true, signal)
-        : await controller.execute('preferences', { operation: 'PUT_PREFERENCES', target: null, groupId: null,
-          body: { expectedUserVersion: settings.userVersion, autoAudio: settings.autoAudio, zoneId: zoneId.trim() } }, signal);
-      signal.throwIfAborted();
-      if (response.state === 'confirmed') setEditing(false);
-      await readHome(signal);
-    });
-  }
-
-  const preferencesPending = Boolean(controller.pending('preferences'));
   const startNotice = startMessage(outcome);
-  return <div className="review-ui"><section className="home-main" aria-labelledby="review-title">
-    <h1 id="review-title">单词学习</h1>
-    <p className="intro">从收藏的单词开始学习与复习。</p>
+  return <section className="review-home" aria-labelledby="review-title">
+    <PageHeading title="单词学习" titleId="review-title" description="今日统计以北京时间凌晨 04:00 为界。" />
+    <div className="review-ui"><div className="home-main">
     {Boolean(error) && <Notice>{issueText(error)}{home && ' 当前显示上次读取的学习状态。'}</Notice>}
     {startNotice && <Notice>{startNotice}</Notice>}
     {sourceMessage && <p className="intro" role="status">{sourceMessage}</p>}
@@ -232,18 +214,5 @@ export function ReviewHome() {
         </button>
       </section>;
     })}</div>
-    {home && <>
-      {home.zoneId && !editing && !preferencesPending && <button type="button" className="inline-button" onClick={() => {
-        setZoneId(home.zoneId ?? zoneId);
-        setEditing(true);
-      }}>修改学习时区</button>}
-      {(!home.zoneId || editing || preferencesPending) && <form className="zone-form" onSubmit={changeZone}>
-        <label>学习时区<input value={zoneId} onChange={event => setZoneId(event.target.value)}
-          required maxLength={64} autoComplete="off" list="review-timezones" disabled={busy || preferencesPending} /></label>
-        <datalist id="review-timezones">{[...new Set([zoneId, 'UTC', ...Intl.supportedValuesOf('timeZone')])].map(zone => <option value={zone} key={zone} />)}</datalist>
-        <button type="submit" className="button secondary" disabled={busy}>{preferencesPending ? '核对设置结果' : '确认时区'}</button>
-      </form>}
-      {!home.zoneId && <p className="intro">确认学习时区后可开始新组。今日统计以当地 04:00 为界。</p>}
-    </>}
-  </section></div>;
+  </div></div></section>;
 }

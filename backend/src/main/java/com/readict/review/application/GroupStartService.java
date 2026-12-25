@@ -68,10 +68,6 @@ public class GroupStartService {
 
     /** Probe calls run outside the coordinator. They must return bounded, safe evidence and may report uncertainty. */
     public StartResult start(ReadictPrincipal principal, ReviewCommand command, UUID token, Probe probe) {
-        return start(principal, command, token, probe, false);
-    }
-
-    public StartResult start(ReadictPrincipal principal, ReviewCommand command, UUID token, Probe probe, boolean requireZone) {
         if (command.operation() != ReviewCommand.Operation.START) throw new IllegalArgumentException("Expected START");
         Kind kind = (Kind) command.body().get("kind");
         var begin = new ArrayList<Scan>(1);
@@ -85,9 +81,6 @@ public class GroupStartService {
                 if (!validKeys.containsAll(InitialSources.keys(command.sourceKeys()))) {
                     throw new ApiProblem(409, "REVIEW_SOURCE_UNAVAILABLE", "新词来源已变化，请重新选择书籍");
                 }
-            }
-            if (requireZone && ReviewTime.zone(reviews.findUserState(scope.userId()).zoneId()) == null) {
-                throw new ApiProblem(409, "REVIEW_ZONE_REQUIRED", "请先确认学习时区");
             }
             long activeVersion = dictionary.activeVersion();
             Instant now = coordinator.now();

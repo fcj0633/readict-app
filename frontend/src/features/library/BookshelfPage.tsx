@@ -1,4 +1,4 @@
-import { AppHeader } from '../../app/AppLayout';
+import { PageHeading } from '../../app/AppLayout';
 import ReadingPanel from './ReadingPanel';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useNavigate} from 'react-router-dom';
@@ -50,22 +50,22 @@ export default function BookshelfPage(){
    <Plus size={18} />{file ? '查看导入' : '导入 EPUB'}
  </button>;
 
- return <div className="app-shell app-surface twilight">
-   <AppHeader>{!empty && importButton}</AppHeader>
-   <main className="quiet-library">
+ return <div className="twilight">
+   <PageHeading title="我的书架">{!empty && importButton}</PageHeading>
+   <div className="quiet-library">
      <ReadingPanel recent={recent} loading={recentLoading} error={recentError} onRetry={refresh} onRead={read} />
      <section className="ql-shelf" aria-label="藏书">
        {notice && <p role="status" className="form-notice">{notice}</p>}
        {empty ? <div className="ql-empty">
          <BookOpen size={40} strokeWidth={1.2} />
-         <h1>你的书架，始于一本好书</h1>
+         <h2>你的书架，始于一本好书</h2>
          <p>导入一本 EPUB，开始阅读原著。</p>
          {importButton}
        </div> : <>
          <div className="ql-shelf-heading">
-           <h1>全部书籍
+           <h2>全部书籍
              <span>{cursor ? '已加载 ' : searching ? '找到 ' : ''}{items.length} 本</span>
-           </h1>
+           </h2>
            <div className="ql-search">
              <Search size={18} aria-hidden="true" />
              <input aria-label="搜索书籍" placeholder="搜索书名或作者" maxLength={100}
@@ -95,7 +95,7 @@ export default function BookshelfPage(){
          </button>}
        </>}
      </section>
-   </main>
+   </div>
 
  <Dialog open={open} onClose={closeImport} title="导入 EPUB" description="支持可重排 EPUB 2 / EPUB 3，单个文件不超过 25 MiB。"><div className="import-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(e.dataTransfer.files.length!==1){setImportError('请一次选择一本 EPUB');return;}choose(e.dataTransfer.files[0]||null);}}><FileUp size={32}/><label>选择文件或拖放到这里<input type="file" accept=".epub,application/epub+zip" disabled={phase==='uploading'||phase==='polling'} onChange={e=>{choose(e.target.files?.[0]||null);e.target.value='';}}/></label></div>{file&&<p className="dialog-file">{file.name} · {(file.size/1024).toFixed(1)} KiB</p>}
  {phase==='uploading'&&<p role="status">正在上传 {progress}%<progress max={100} value={progress}/></p>}{phase==='polling'&&<p role="status">{task?stageLabel(task.stage):'正在排队'}<progress/></p>}{phase==='done'&&<p role="status" className="form-success">导入完成，已加入书架。</p>}{importError&&<p role="alert" className="form-error">{importError}</p>}<p className="field-hint">关闭窗口只停止客户端等待，已接收的任务可能在后台继续。</p><div className="dialog-actions"><button className="secondary-button" onClick={closeImport}>关闭</button>{file&&phase!=='uploading'&&phase!=='polling'&&<><button className="secondary-button" onClick={()=>choose(null)}>放弃本次尝试</button><button className="primary-button" onClick={()=>void start()}>{task?.state==='FAILED'?'重新导入':task?.importId?'查看进度':phase==='failed'?'重试上传':'开始导入'}</button></>}</div></Dialog>

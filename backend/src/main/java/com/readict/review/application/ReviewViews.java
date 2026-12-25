@@ -1,12 +1,12 @@
 package com.readict.review.application;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 import com.readict.favorites.application.FavoriteReviewMaterials;
@@ -109,23 +109,18 @@ public class ReviewViews {
         return commands.execute(principal, command, scope -> {
             var old = reviews.findUserState(scope.userId());
             if (scope.userVersion() != (long) command.body().get("expectedUserVersion")) throw stale();
-            var zone = (String) command.body().get("zoneId");
             boolean audio = (boolean) command.body().get("autoAudio");
-            if (zone == null ? old.zoneId() != null : ReviewTime.zone(zone) == null) {
-                throw new ApiProblem(400, "INVALID_REQUEST", "请选择有效的 IANA 学习时区");
-            }
-            boolean changed = !Objects.equals(zone, old.zoneId()) || audio != old.autoAudio();
-            if (changed) reviews.savePreferences(old, zone, audio, coordinator.now());
+            boolean changed = audio != old.autoAudio();
+            if (changed) reviews.saveAutoAudio(old, audio, coordinator.now());
             return new Terminal(new Facts(Outcome.APPLIED, null, null, null, null), changed);
         });
     }
 
     private Settings settings(UUID user, Instant now) {
         var state = reviews.findUserState(user);
-        var zone = state == null ? null : ReviewTime.zone(state.zoneId());
         return new Settings(state == null ? "0" : decimal(state.version()), timestamp(now),
-                zone == null ? null : ReviewTime.learningDate(now, zone).toString(),
-                state == null || state.autoAudio(), zone == null ? null : zone.getId());
+                ReviewTime.learningDate(now).toString(),
+                state == null || state.autoAudio(), ReviewTime.STUDY_ZONE.getId());
     }
 
     public Home home(ReadictPrincipal principal) {
@@ -218,17 +213,18 @@ public class ReviewViews {
         boolean unknown = identity != 0;
         var sources = titles.entrySet().stream().map(entry -> new SourceCount(entry.getKey(), entry.getValue(),
                 unknown ? null : counts.getOrDefault(entry.getKey(), 0L))).toList();
-        var newWords = homeKind(user, settings, Kind.INITIAL, initial, unknown);
-        var oldWords = homeKind(user, settings, Kind.DUE, due, identity != 0);
-        var status = identity != 0 || unknownDue != 0 || settings.learningDate() == null ? "PARTIAL_UNKNOWN" : "CONFIRMED";
+        var day = ReviewTime.learningDate(now);
+        var newWords = homeKind(user, day, Kind.INITIAL, initial, unknown);
+        var oldWords = homeKind(user, day, Kind.DUE, due, identity != 0);
+        var status = identity != 0 || unknownDue != 0 ? "PARTIAL_UNKNOWN" : "CONFIRMED";
         return new Home(settings.userVersion(), settings.serverNow(), settings.learningDate(), settings.zoneId(), status,
                 newWords, oldWords, new Anomalies(unknownDue, identity), new Preferences(settings.autoAudio(), settings.zoneId()),
                 sourceKeys, sources, unknown ? null : allInitial);
     }
 
-    private HomeKind homeKind(UUID user, Settings settings, Kind kind, Count count, boolean identityUnknown) {
-        Long today = settings.learningDate() == null ? null
-                : reviews.completionsOn(user, java.time.LocalDate.parse(settings.learningDate()), kind);
+    private HomeKind homeKind(UUID user, LocalDate day, Kind kind, Count count, boolean identityUnknown) {
+        long today = reviews.completionsDuring(user, day, ReviewTime.startsOn(day),
+                ReviewTime.startsOn(day.plusDays(1)), kind);
         var group = reviews.findActiveGroup(user, kind);
         var active = group == null ? null : new ActiveGroup(group.id(), group.status(), decimal(group.revision()),
                 kind == Kind.INITIAL ? reviews.groupSources(user, group.id()) : "");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bookmark, ChevronRight, Loader2, Square, Volume2 } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { PageHeading } from '../../app/AppLayout';
 import { Dialog } from '../../components/ui/Dialog';
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../auth/AuthProvider';
@@ -145,10 +146,10 @@ function FavoriteLibrary() {
     onClose={closeDetail} onRemove={() => { if (detail) void remove(detail.favorite); }} onRetry={() => { if (selected.current) void open(selected.current, true); }} />;
   return <section className="favorites-page" ref={container}>
     {back && <Link className="favorite-back" to={back} state={navigation.state}>返回阅读</Link>}
-    <header className="favorites-heading"><div className="favorites-title"><h1>我的收藏</h1><span>{stats ? `${stats.words} 个单词` : metaError ? '总数暂不可用' : '正在读取总数…'}</span></div>
+    <PageHeading title="我的收藏" description={stats ? `${stats.words} 个单词` : metaError ? '总数暂不可用' : '正在读取总数…'}>
       <div className="favorites-controls"><select aria-label="来源筛选" value={source} onChange={event => setSource(event.target.value)}><option value="">全部来源</option>{sources.map(item => <option key={item.bookTitle} value={item.bookTitle}>{item.bookTitle}</option>)}</select>
         <select aria-label="收藏排序" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">最近收藏</option><option value="old">最早收藏</option></select></div>
-    </header>
+    </PageHeading>
     {metaError && <p className="favorite-error" role="alert">收藏统计或来源暂不可用<button type="button" onClick={() => setMetaReload(value => value + 1)}>重试</button></p>}
     {mutationError && <p className="favorite-error" role="alert">{mutationError}</p>}
     <div className={`favorites-layout${wide && selectedId ? ' has-detail' : ''}`}>

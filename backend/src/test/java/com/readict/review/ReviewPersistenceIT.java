@@ -91,7 +91,7 @@ class ReviewPersistenceIT {
         insertHistoricalGroup(owner, favorite, taskId, groupId, exerciseId, datasetId);
         reviews.insertEvent(new ReviewRows.Event(eventId, owner, exerciseId, groupId, taskId,
                 favorite, 1, "N3", "PASS", 1, 1, START, "INITIAL",
-                LocalDate.of(2026, 12, 12), "Asia/Shanghai", 3, START, 1L,
+                LocalDate.of(2026, 12, 11), "America/New_York", 3, START, 1L,
                 """
                 {"schemaVersion":1,"stability":5.125}
                 """));
@@ -129,8 +129,18 @@ class ReviewPersistenceIT {
 
         var event = reviews.findEventByExercise(owner, exerciseId);
         assertThat(event.id()).isEqualTo(eventId);
-        assertThat(event.learningDate()).isEqualTo(LocalDate.of(2026, 12, 12));
-        assertThat(event.learningZone()).isEqualTo("Asia/Shanghai");
+        assertThat(event.learningDate()).isEqualTo(LocalDate.of(2026, 12, 11));
+        assertThat(event.learningZone()).isEqualTo("America/New_York");
+        var day = LocalDate.of(2026, 12, 12);
+        var start = Instant.parse("2026-12-11T20:00:00Z");
+        var end = Instant.parse("2026-12-12T20:00:00Z");
+        assertThat(reviews.completionsDuring(owner, day, start, end,
+                com.readict.review.domain.learning.LearningTask.Kind.INITIAL)).isEqualTo(1);
+        assertThat(reviews.completionsDuring(owner, day, start, START,
+                com.readict.review.domain.learning.LearningTask.Kind.INITIAL)).isZero();
+        assertThat(reviews.completionsDuring(owner, day, START, end,
+                com.readict.review.domain.learning.LearningTask.Kind.INITIAL)).isEqualTo(1);
+        assertThat(reviews.findEventByExercise(owner, exerciseId)).isEqualTo(event);
         assertThat(event.observedAt()).isEqualTo(START);
         assertThat(event.producedGeneration()).isEqualTo(1L);
         assertThat(event.planSnapshot()).contains("schemaVersion", "5.125");

@@ -463,7 +463,8 @@ class ReviewExerciseIT {
         var stranger = login(other);
         var home = browser.get("/home");
         assertThat(home.path("initial").path("pending").asLong()).isEqualTo(1);
-        assertThat(home.path("initial").path("completedToday").isNull()).isTrue();
+        assertThat(home.path("initial").path("completedToday").asLong(-1)).isZero();
+        assertThat(home.path("zoneId").asText()).isEqualTo("Asia/Shanghai");
         assertThat(new Browser().call("GET", "/review/home", null, null, false).statusCode()).isEqualTo(401);
         var invalid = browser.call("PUT", "/review/preferences",
                 "{\"expectedUserVersion\":0,\"autoAudio\":true,\"zoneId\":\"Asia/Shanghai\"}", UUID.randomUUID(), true);
@@ -472,11 +473,6 @@ class ReviewExerciseIT {
                 "{\"kind\":\"INITIAL\",\"expectedUserVersion\":\"0\"}", UUID.randomUUID(), false);
         assertThat(missing.statusCode()).isEqualTo(403);
         assertThat(json(missing).path("code").asText()).isIn("CSRF_MISSING", "CSRF_INVALID");
-        var noZone = browser.call("POST", "/review/groups/start",
-                "{\"kind\":\"INITIAL\",\"expectedUserVersion\":\"0\"}", UUID.randomUUID(), true);
-        assertThat(json(noZone).path("code").asText()).isEqualTo("REVIEW_ZONE_REQUIRED");
-        browser.write("PUT", "/preferences", UUID.randomUUID(),
-                Map.of("expectedUserVersion", "0", "autoAudio", true, "zoneId", "Asia/Shanghai"));
         String sourceKey = InitialSources.key(user.userId(), "Fixture");
         jdbc.update("""
                 INSERT INTO favorite_word_context(id,favorite_word_id,context_kind,sentence_snapshot,surface_snapshot,
@@ -626,6 +622,7 @@ class ReviewExerciseIT {
         var event = reviews.findEventByExercise(user.userId(), exerciseId);
         assertThat(event.occurredAt()).isEqualTo(accepted);
         assertThat(event.learningDate().toString()).isEqualTo("2026-01-02");
+        assertThat(event.learningZone()).isEqualTo("Asia/Shanghai");
         assertThat(browser.write("POST", exercisePath(feedback, "submit"), key, body).path("replayed").asBoolean()).isTrue();
         var otherKey = browser.call("POST", "/review" + exercisePath(feedback, "submit"), JSON.writeValueAsString(body), UUID.randomUUID(), true);
         assertThat(json(otherKey).path("code").asText()).isEqualTo("EXERCISE_ALREADY_CONFIRMED");
@@ -634,9 +631,16 @@ class ReviewExerciseIT {
         assertThat(json(conflict).path("code").asText()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
         var after = browser.get("/home");
         assertThat(after.path("learningDate").asText()).isEqualTo("2026-01-03");
-        browser.write("PUT", "/preferences", UUID.randomUUID(), Map.of("autoAudio", false, "zoneId", "America/New_York",
-                "expectedUserVersion", after.path("userVersion").asText()));
-        assertThat(browser.get("/home").path("initial").path("completedToday").asLong()).isEqualTo(1);
+        var preferenceKey = UUID.randomUUID();
+        var legacyPreference = Map.of("autoAudio", false, "zoneId", "America/New_York",
+                "expectedUserVersion", after.path("userVersion").asText());
+        browser.write("PUT", "/preferences", preferenceKey, legacyPreference);
+        assertThat(browser.write("PUT", "/preferences", preferenceKey, legacyPreference).path("replayed").asBoolean()).isTrue();
+        assertThat(browser.get("/home").path("initial").path("completedToday").asLong(-1)).isZero();
+        assertThat(browser.get("/preferences").path("zoneId").asText()).isEqualTo("Asia/Shanghai");
+        browser.write("PUT", "/preferences", UUID.randomUUID(), Map.of("autoAudio", true,
+                "expectedUserVersion", browser.get("/preferences").path("userVersion").asText()));
+        assertThat(browser.get("/preferences").path("autoAudio").asBoolean()).isTrue();
         assertThat(reviews.findEventByExercise(user.userId(), exerciseId)).isEqualTo(event);
     }
 

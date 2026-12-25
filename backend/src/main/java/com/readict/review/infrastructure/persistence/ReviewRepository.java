@@ -202,8 +202,8 @@ public class ReviewRepository {
     }
 
 
-    public void savePreferences(ReviewRows.UserState old, String zone, boolean audio, Instant at) {
-        requireUpdated(mapper.savePreferences(old.userId(), old.version(), zone, audio, at));
+    public void saveAutoAudio(ReviewRows.UserState old, boolean audio, Instant at) {
+        requireUpdated(mapper.saveAutoAudio(old.userId(), old.version(), audio, at));
     }
 
     public void saveExerciseAnswer(ReviewRows.Exercise old, String status, long attempt, long answer,
@@ -232,8 +232,8 @@ public class ReviewRepository {
         return mapper.listFavorites(userId, after, limit);
     }
 
-    public long completionsOn(UUID userId, LocalDate day, LearningTask.Kind kind) {
-        return mapper.completionsOn(userId, day, kind.name());
+    public long completionsDuring(UUID userId, LocalDate day, Instant start, Instant end, LearningTask.Kind kind) {
+        return mapper.completionsDuring(userId, day, start, end, kind.name());
     }
 
     private static void requireUpdated(int changed) {

@@ -600,8 +600,8 @@
   </update>
 
 
-  <update id="savePreferences">
-    UPDATE review_user_state SET zone_id=#{zone,jdbcType=VARCHAR}, auto_audio=#{audio}, updated_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+  <update id="saveAutoAudio">
+    UPDATE review_user_state SET auto_audio=#{audio}, updated_at=#{at,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
     WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND version=#{revision}
   </update>
   <update id="saveExerciseAnswer">
@@ -647,7 +647,13 @@
     <if test="after != null">AND id &gt; #{after,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}</if>
     ORDER BY id LIMIT #{limit}
   </select>
-  <select id="completionsOn" resultType="long">
-    SELECT COUNT(*) FROM review_event WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler} AND learning_date=#{day} AND completion_kind=#{kind}
+  <select id="completionsDuring" resultType="long">
+    SELECT COUNT(*) FROM review_event
+    WHERE user_id=#{userId,jdbcType=BINARY,typeHandler=com.readict.shared.persistence.typehandler.UuidBinaryTypeHandler}
+      AND completion_kind=#{kind}
+      <!-- Use the existing date index across former timezone offsets, then compare the exact timestamps. -->
+      AND learning_date BETWEEN DATE_SUB(#{day}, INTERVAL 1 DAY) AND DATE_ADD(#{day}, INTERVAL 1 DAY)
+      AND occurred_at &gt;= #{start,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
+      AND occurred_at &lt; #{end,jdbcType=TIMESTAMP,typeHandler=com.readict.shared.persistence.typehandler.UtcInstantTypeHandler}
   </select>
 </mapper>

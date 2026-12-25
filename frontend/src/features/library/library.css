@@ -1,5 +1,5 @@
-/* The bookshelf has a full-width canvas. Keep the common navigation on other pages intact. */
-.app-surface.twilight {
+/* The bookshelf keeps its reading scene inside the shared page layout. */
+.twilight {
   --green: #285b52;
   --ink: #202725;
   --secondary: #566662;
@@ -7,31 +7,7 @@
   --study: #0c3336;
   --ivory: #fff5e3;
   --gold: #f7cb83;
-  --header-height: 70px;
-  background: #fcfbf8;
 }
-.twilight .app-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  height: var(--header-height);
-  background: #fffefd;
-}
-.twilight .app-header-inner {
-  max-width: none;
-  width: 100%;
-  padding-inline: clamp(28px, 4.25vw, 92px) clamp(28px, 3.2vw, 80px);
-  gap: 4.4vw;
-}
-.twilight .app-brand { color: #123d3d; letter-spacing: -.9px; gap: 10px; }
-.twilight .app-brand-mark { width: 32px; height: 34px; border-radius: 6px; }
-.twilight .app-header nav { gap: clamp(24px, 3vw, 54px); }
-.twilight .app-header nav a { font-size: 16px; font-weight: 500; color: #333c3a; white-space: nowrap; }
-.twilight .app-header nav a.active { font-weight: 650; color: #103b3d; }
-.twilight .app-header nav a.active::after { height: 4px; }
-.twilight .app-user-menu { margin-left: auto; }
-.twilight .ql-import + .app-user-menu { margin-left: -1.8vw; }
-.twilight .avatar { background: #e8efeb; border: 0; }
 .twilight .ql-import {
   margin-left: auto;
   border-color: #b5c3bf;
@@ -75,7 +51,9 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: calc(100svh - var(--header-height));
+  overflow: hidden;
+  border-radius: 12px;
+  min-height: min(700px, calc(100svh - var(--header-height)));
   background: var(--study);
   color: var(--ivory);
   text-align: center;
@@ -236,16 +214,16 @@
   min-width: 0;
   width: 100%;
   max-width: 1480px;
-  padding: clamp(20px, 2.6vh, 38px) clamp(36px, 4.65vw, 100px) 0;
+  padding: 0 0 0 clamp(24px, 3vw, 48px);
   margin: 0 auto;
 }
-.ql-shelf-heading, .ql-shelf-heading h1, .ql-search, .ql-search button {
+.ql-shelf-heading, .ql-shelf-heading h2, .ql-search, .ql-search button {
   display: flex;
   align-items: center;
 }
 .ql-shelf-heading { justify-content: space-between; gap: 16px; margin-bottom: clamp(24px, 3.5vh, 44px); }
-.ql-shelf-heading h1 { margin: 0; gap: 18px; font-size: clamp(24px, 1.85vw, 28px); line-height: 1.35; }
-.ql-shelf-heading h1 span {
+.ql-shelf-heading h2 { margin: 0; gap: 18px; font-size: clamp(24px, 1.85vw, 28px); line-height: 1.35; }
+.ql-shelf-heading h2 span {
   font-size: 14px;
   line-height: 1.75;
   font-weight: 500;
@@ -374,11 +352,9 @@
 
 @media (min-width: 1600px) {
   .ql-book-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 5.6%; }
-  .ql-shelf { padding-inline: 3.5vw; }
 }
 @media (min-width: 1024px) and (max-width: 1279px) {
   .quiet-library { grid-template-columns: 36% minmax(0, 1fr); }
-  .ql-shelf { padding-inline: 3.2vw; }
   .ql-book-grid { column-gap: 5.5%; }
   .ql-details { padding-inline: 5%; }
   .ql-details h2 { font-size: 30px; }
@@ -406,11 +382,6 @@
 }
 @media (max-width: 1023px) {
   .quiet-library { display: block; }
-  .twilight .app-header-inner { gap: 28px; }
-  .twilight .app-header nav { gap: 22px; }
-  .twilight .app-header nav a { font-size: 14px; }
-  .twilight .app-brand { font-size: 23px; }
-  .twilight .app-brand-mark { width: 29px; height: 32px; }
   .ql-reading {
     position: relative;
     top: auto;
@@ -436,7 +407,7 @@
   .twilight .ql-resume { font-size: 16px; margin-top: 18px; min-height: 44px; padding: 8px 16px; }
   .ql-book-grid { column-gap: 6%; }
   .ql-open .ql-cover { width: 100%; }
-  .ql-shelf { padding: 26px 5vw 12px; }
+  .ql-shelf { padding: 26px 0 12px; }
   .ql-shelf-heading { margin-bottom: 26px; }
   .ql-empty, .ql-empty:only-child { min-height: 38svh; }
 }
@@ -444,23 +415,6 @@
   .ql-book-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 4%; }
 }
 @media (max-width: 767px) {
-  .app-surface.twilight { --header-height: 100px; }
-  .twilight .app-header-inner { flex-wrap: wrap; gap: 0 18px; padding: 0 5vw; align-content: end; }
-  .twilight .app-header nav {
-    order: 1;
-    width: 100%;
-    justify-content: space-between;
-    height: 42px;
-    gap: 12px;
-    margin-top: 6px;
-  }
-  .twilight .app-header nav a { font-size: 14px; }
-  .twilight .app-header nav a.active::after { height: 3px; }
-  .twilight .app-header .ql-import { padding: 6px 10px; font-size: 13px; gap: 4px; }
-  .twilight .ql-import + .app-user-menu { margin: 0; }
-  .twilight .avatar-trigger > svg { display: none; }
-  .twilight .app-brand { gap: 7px; font-size: 21px; }
-  .twilight .app-brand-mark { width: 26px; height: 29px; }
   .ql-reading { grid-template-columns: 46% 54%; }
   .ql-scene { height: 100%; aspect-ratio: auto; min-height: 42vw; }
   .ql-details { padding: 20px 5vw 20px 2vw; }
@@ -474,8 +428,8 @@
   .twilight .ql-resume { width: min(100%, 205px); font-size: 15px; margin-top: 13px; padding-block: 6px; }
   .ql-book-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 7vw; }
   .ql-book { max-width: none; }
-  .ql-shelf-heading h1 { font-size: 21px; gap: 9px; }
-  .ql-shelf-heading h1 span { font-size: 13px; padding-inline: 9px; }
+  .ql-shelf-heading h2 { font-size: 21px; gap: 9px; }
+  .ql-shelf-heading h2 span { font-size: 13px; padding-inline: 9px; }
   .ql-book-title { font-size: 16px; margin-top: 11px; }
   .ql-book-author, .ql-book-meta { font-size: 13px; }
   .ql-book-meta { min-height: 36px; }
@@ -493,7 +447,6 @@
   .ql-empty :is(h1,h2) { font-size: 20px; }
 }
 @media (max-width: 359px) {
-  .twilight .app-header-inner { gap: 0 9px; }
   .ql-location { display: block; }
   .ql-location span { display: block; }
 }

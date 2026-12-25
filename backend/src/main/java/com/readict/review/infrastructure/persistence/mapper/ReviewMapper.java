@@ -9,7 +9,7 @@ import com.readict.review.infrastructure.persistence.ReviewRows.Candidate;
 import org.apache.ibatis.annotations.Param;
 
 public interface ReviewMapper {
-    int savePreferences(@Param("userId") UUID userId, @Param("revision") long revision, @Param("zone") String zone, @Param("audio") boolean audio, @Param("at") Instant at);
+    int saveAutoAudio(@Param("userId") UUID userId, @Param("revision") long revision, @Param("audio") boolean audio, @Param("at") Instant at);
     int saveExerciseAnswer(@Param("old") ReviewRows.Exercise old, @Param("status") String status,
                            @Param("attempt") long attempt, @Param("answer") long answer,
                            @Param("selected") UUID selected, @Param("result") String result, @Param("at") Instant at);
@@ -20,7 +20,8 @@ public interface ReviewMapper {
     int completeProfile(@Param("userId") UUID userId, @Param("favoriteId") UUID favoriteId, @Param("revision") long revision, @Param("eventId") UUID eventId, @Param("at") Instant at);
     Instant latestPracticeTime(@Param("userId") UUID userId, @Param("taskId") UUID taskId, @Param("groupId") UUID groupId);
     List<Candidate> listFavorites(@Param("userId") UUID userId, @Param("after") UUID after, @Param("limit") int limit);
-    long completionsOn(@Param("userId") UUID userId, @Param("day") LocalDate day, @Param("kind") String kind);
+    long completionsDuring(@Param("userId") UUID userId, @Param("day") LocalDate day,
+                           @Param("start") Instant start, @Param("end") Instant end, @Param("kind") String kind);
 
     void initializeUserState(@Param("userId") UUID userId, @Param("now") Instant now);
     ReviewRows.UserState findUserState(@Param("userId") UUID userId);

@@ -48,6 +48,8 @@ public record ReviewCommand(UUID requestId, Operation operation, UUID targetId, 
         var typed = new TreeMap<String, Object>();
         for (String field : operation.fields) {
             Object value = body.get(field);
+            // Retain the field in the fingerprint of legacy preference requests.
+            if ("zoneId".equals(field) && !body.containsKey(field)) continue;
             if ("sourceKeys".equals(field)) {
                 if (!body.containsKey(field)) continue; // Preserve V14 fingerprints.
                 if (body.get("kind") != Kind.INITIAL || !(value instanceof String keys) || keys.isEmpty()) {

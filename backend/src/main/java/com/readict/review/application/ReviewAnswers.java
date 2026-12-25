@@ -108,8 +108,6 @@ public class ReviewAnswers {
                             ReviewRows.Exercise exercise, ReviewLexicon.Stamp stamp) {
         var current = GroupEligibility.toLearningTask(task);
         var profile = reviews.findProfile(scope.userId(), exercise.favoriteId());
-        var user = reviews.findUserState(scope.userId());
-        var zone = ReviewTime.zone(user.zoneId());
         MemoryPlan previous = null;
         if (current.obligation().kind() == Kind.DUE) {
             var checked = plans.assess(scope.userId(), exercise.favoriteId());
@@ -129,9 +127,6 @@ public class ReviewAnswers {
             throw reconcile();
         }
         var intent = outcome.completion().orElse(null);
-        if (intent != null && zone == null) {
-            throw new ApiProblem(409, "REVIEW_ZONE_REQUIRED", "请先确认学习时区");
-        }
         LongTermCompletion.Proposal proposal = null;
         if (intent != null) {
             try {
@@ -143,7 +138,7 @@ public class ReviewAnswers {
         var event = new ReviewRows.Event(eventId, scope.userId(), exercise.id(), group.id(), task.id(),
                 task.favoriteId(), sequence, task.phase(), result.name(), exercise.attemptRevision(),
                 exercise.answerRevision(), at, intent == null ? null : intent.kind().name(),
-                intent == null ? null : ReviewTime.learningDate(at, zone), intent == null ? null : zone.getId(),
+                intent == null ? null : ReviewTime.learningDate(at), intent == null ? null : ReviewTime.STUDY_ZONE.getId(),
                 intent == null ? null : intent.rating() == Rating.AGAIN ? 1 : 3,
                 intent == null ? null : intent.observedAt(), proposal == null ? null : proposal.snapshot().generation(),
                 proposal == null ? null : CompletionPlanSnapshot.encode(proposal.snapshot()));

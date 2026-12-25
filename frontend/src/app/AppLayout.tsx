@@ -12,7 +12,7 @@ export function RouteEffects() {
   }, [pathname]);
   return null;
 }
-export function AppHeader({ children }: { children?: ReactNode }) {
+function AppHeader() {
   const { count } = useReviewBadge();
   return <header className="app-header">
     <div className="app-header-inner">
@@ -21,12 +21,19 @@ export function AppHeader({ children }: { children?: ReactNode }) {
         <NavLink to="/books">我的书架</NavLink>
         <NavLink to="/favorites">我的收藏</NavLink>
         <NavLink to="/review">单词学习{count !== null && count > 0 &&
-          <span className="review-nav-count" aria-label={'待复习 ' + count + ' 词'}>{count}</span>}
+          <span className="review-nav-count" aria-label={'待复习 ' + count + ' 词'}>{count > 99 ? '99+' : count}</span>}
         </NavLink>
       </nav>
-      {children}
       <UserMenu />
     </div>
+  </header>;
+}
+export function PageHeading({ title, titleId, description, children }: {
+  title: string; titleId?: string; description?: string; children?: ReactNode;
+}) {
+  return <header className="app-page-heading">
+    <div><h1 id={titleId}>{title}</h1>{description && <p>{description}</p>}</div>
+    {children}
   </header>;
 }
 export function AppLayout() {
